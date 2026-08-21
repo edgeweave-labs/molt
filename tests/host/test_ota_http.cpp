@@ -2,7 +2,20 @@
 
 #include "test_support.hpp"
 
+#include <cstring>
 #include <string>
+
+// The list open_following_redirects drops on a cross-authority redirect --
+// pinned so a future edit can't quietly drop or add a header without a test
+// noticing. Exactly these three: the standard credential-bearing headers, no
+// more and no fewer.
+HOST_TEST(ota_http_credential_header_list_is_the_three_standard_ones) {
+  EXPECT_EQ(ota::kCredentialHeaderCount, static_cast<std::size_t>(3));
+  EXPECT_TRUE(std::strcmp(ota::kCredentialHeaders[0], "Authorization") == 0);
+  EXPECT_TRUE(std::strcmp(ota::kCredentialHeaders[1], "Proxy-Authorization") ==
+              0);
+  EXPECT_TRUE(std::strcmp(ota::kCredentialHeaders[2], "Cookie") == 0);
+}
 
 // The reason this exists: a firmware host that redirects sends the request on
 // to somewhere else, and an Authorization header carried across that hop hands

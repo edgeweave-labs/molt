@@ -109,12 +109,15 @@ ReleaseInfo check_http_manifest(const char* url) {
 
   apply_request_headers(client);
 
-  if (esp_http_client_open(client, 0) != ESP_OK) {
+  // Follows redirects itself for the same reason pull_from_url does: a 301
+  // or 302 in front of the manifest -- a bucket, a CDN, trailing-slash
+  // normalisation, a moved host -- would otherwise arrive as the response
+  // body instead of being followed. See open_following_redirects.
+  const int status = open_following_redirects(client, url);
+  if (status < 0) {
     info.message = "Could not reach the firmware host";
     return info;
   }
-  esp_http_client_fetch_headers(client);
-  const int status = esp_http_client_get_status_code(client);
   if (status != 200) {
     ESP_LOGE(kTag, "manifest host answered HTTP %d", status);
     info.message = status == 401 || status == 403

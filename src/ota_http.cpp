@@ -1,10 +1,25 @@
 #include "molt/ota_http.hpp"
 
+#ifndef MOLT_HOST_BUILD
+#include <esp_log.h>
+#endif
+
 namespace ota {
 namespace {
 
 #ifndef MOLT_HOST_BUILD
+constexpr char kTag[] = "ota";
+
 RequestHeadersHook g_headers_hook = nullptr;
+
+// Deletes every header in kCredentialHeaders from `client`. The only place
+// that does this, so pull_from_url and check_http_manifest cannot drift into
+// stripping different things on a cross-authority redirect.
+void drop_credential_headers(esp_http_client_handle_t client) {
+  for (const char* header : kCredentialHeaders) {
+    esp_http_client_delete_header(client, header);
+  }
+}
 #endif
 
 // `host_start` moved past a userinfo component, if `authority` has one:
@@ -105,6 +120,50 @@ void set_request_headers_hook(RequestHeadersHook hook) {
 
 void apply_request_headers(esp_http_client_handle_t client) {
   if (g_headers_hook != nullptr && client != nullptr) g_headers_hook(client);
+}
+
+int open_following_redirects(esp_http_client_handle_t client,
+                             const std::string& original_url) {
+  constexpr int kMaxRedirects = 5;
+  bool credentials_attached = true;
+  for (int attempt = 0; attempt <= kMaxRedirects; ++attempt) {
+    if (esp_http_client_open(client, 0) != ESP_OK) return -1;
+    esp_http_client_fetch_headers(client);
+    const int status = esp_http_client_get_status_code(client);
+    const bool redirect = status == 301 || status == 302 || status == 303 ||
+                          status == 307 || status == 308;
+    if (!redirect) return status;
+    if (esp_http_client_set_redirection(client) != ESP_OK) return status;
+
+    if (credentials_attached) {
+      // set_redirection has already rewritten the client's URL, so this reads
+      // where the next request is actually going rather than where the
+      // Location header claimed.
+      char next[512] = {};
+      const bool readable =
+          esp_http_client_get_url(client, next, sizeof(next)) == ESP_OK;
+      // Unreadable counts as "somewhere else". Guessing in the other
+      // direction is what this whole branch exists to avoid.
+      if (!readable) {
+        drop_credential_headers(client);
+        credentials_attached = false;
+        ESP_LOGI(kTag, "could not read the redirect target; dropped the "
+                       "credential headers");
+      } else if (!same_authority(original_url, next)) {
+        drop_credential_headers(client);
+        credentials_attached = false;
+        ESP_LOGI(kTag, "redirect leaves the firmware host; dropped the "
+                       "credential headers");
+      }
+    }
+
+    // The body of the redirect response has to be drained before the socket
+    // can carry the next request.
+    esp_http_client_close(client);
+    ESP_LOGI(kTag, "following HTTP %d redirect", status);
+  }
+  ESP_LOGE(kTag, "too many redirects");
+  return -1;
 }
 #endif
 

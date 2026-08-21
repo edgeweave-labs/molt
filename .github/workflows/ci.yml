@@ -1,0 +1,30 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The manifest parser compiles against ESP-IDF's own cJSON rather than a
+      # vendored copy, so the host suite needs the toolchain present even
+      # though nothing here runs on hardware. tests/host/CMakeLists.txt looks
+      # at IDF_PATH first for exactly this reason.
+      - uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.2
+          target: esp32s3
+          command: tests/host/run.sh
+
+  component-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.2
+          target: esp32s3
+          path: examples/component-smoke

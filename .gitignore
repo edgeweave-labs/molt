@@ -7,3 +7,4 @@ sdkconfig.old
 examples/*/build/
 examples/*/sdkconfig
 examples/*/sdkconfig.old
+.tools/

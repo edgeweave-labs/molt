@@ -20,6 +20,20 @@ HOST_TEST(ota_layout_reports_rollback_only_when_there_is_somewhere_to_go) {
   EXPECT_TRUE(!ota::classify_slots(false, 0, 0).rollback_possible);
 }
 
+// A single OTA slot can accept exactly one update (factory -> ota_0) and
+// then never another: esp_ota_get_next_update_partition falls back to the
+// running partition once nothing else is left to offer, and esp_ota_begin
+// then refuses it as a conflict. Only two or more OTA slots keep working no
+// matter which one is currently running.
+HOST_TEST(ota_layout_reports_whether_updates_can_land_at_all) {
+  EXPECT_TRUE(!ota::classify_slots(true, 0, 0).can_receive_update);
+  EXPECT_TRUE(!ota::classify_slots(false, 0, 0).can_receive_update);
+  EXPECT_TRUE(!ota::classify_slots(true, 1, 0x200000).can_receive_update);
+  EXPECT_TRUE(!ota::classify_slots(false, 1, 0x200000).can_receive_update);
+  EXPECT_TRUE(ota::classify_slots(true, 2, 0x200000).can_receive_update);
+  EXPECT_TRUE(ota::classify_slots(false, 2, 0x200000).can_receive_update);
+}
+
 HOST_TEST(ota_layout_passes_the_observed_facts_through_unchanged) {
   const ota::SlotLayout layout = ota::classify_slots(true, 2, 0x200000);
   EXPECT_TRUE(layout.has_factory);

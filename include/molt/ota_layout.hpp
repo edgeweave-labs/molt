@@ -21,6 +21,16 @@ struct SlotLayout {
   // does not, and a guard that treats that failure as "rolled back" reboots
   // into the same unverified image indefinitely.
   bool rollback_possible = false;
+  // False when the table cannot sustain updates: with zero OTA slots there is
+  // nowhere for esp_ota_begin to write, and with exactly one, that slot is
+  // the running partition as soon as anything has ever been installed into
+  // it. esp_ota_get_next_update_partition(NULL) then falls back to returning
+  // the running partition itself (its own default-OTA fallback, since there
+  // is no "next" one), and esp_ota_begin refuses to open it with
+  // ESP_ERR_OTA_PARTITION_CONFLICT (see app_update/esp_ota_ops.c). True only
+  // with two or more OTA slots, where a different slot is always available
+  // no matter which one is currently running.
+  bool can_receive_update = false;
   // The smallest app slot, which is the real ceiling on image size: an image
   // that fits one slot but not the other still cannot be installed twice
   // running.
@@ -41,6 +51,7 @@ constexpr SlotLayout classify_slots(bool has_factory, int ota_slot_count,
   // slot serves whether or not a factory exists.
   layout.rollback_possible =
       ota_slot_count >= 2 || (ota_slot_count >= 1 && has_factory);
+  layout.can_receive_update = ota_slot_count >= 2;
   return layout;
 }
 

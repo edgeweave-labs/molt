@@ -44,9 +44,11 @@ SlotLayout slot_layout() {
   // Logged once rather than left to be inferred from a later failure. A device
   // that cannot roll back is a fact worth seeing before an update, not after.
   ESP_LOGI(kTag,
-           "layout: factory=%s ota_slots=%d rollback=%s smallest_slot=%u bytes",
+           "layout: factory=%s ota_slots=%d rollback=%s updates=%s "
+           "smallest_slot=%u bytes",
            layout.has_factory ? "yes" : "no", layout.ota_slot_count,
            layout.rollback_possible ? "possible" : "UNAVAILABLE",
+           layout.can_receive_update ? "possible" : "UNAVAILABLE",
            static_cast<unsigned>(layout.min_slot_bytes));
   return layout;
 }

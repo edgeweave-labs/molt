@@ -20,6 +20,13 @@ namespace ota {
 // Pure and allocation-free, so the boundary cases are host-testable.
 class PrefixInspector {
  public:
+  // Not defaulted: an inspector that silently accepted any project would put
+  // the decision back where it cannot be seen.
+  explicit PrefixInspector(const char* expected_project,
+                           uint16_t expected_chip_id = kChipIdEsp32S3)
+      : expected_project_(expected_project),
+        expected_chip_id_(expected_chip_id) {}
+
   // Returns true once `verdict()` is meaningful.
   bool ready() const { return ready_; }
   ImageVerdict verdict() const { return info_.verdict; }
@@ -45,6 +52,8 @@ class PrefixInspector {
   std::size_t consumed_ = 0;
   bool ready_ = false;
   ImageInfo info_;
+  const char* expected_project_;
+  uint16_t expected_chip_id_;
 };
 
 }  // namespace ota

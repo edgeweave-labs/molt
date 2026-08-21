@@ -42,6 +42,12 @@ struct ImageInfo {
 // descriptor magic 0xABCD5432 at 32, version at 48, project name at 80.
 inline constexpr std::size_t kImagePrefixBytes = 112;
 
+// ESP_CHIP_ID_ESP32S3. Molt defaults to it because both of its current
+// consumers are ESP32-S3 boards, and exposes it because a library that reports
+// every other part's image as WrongChip with no way to say otherwise is a trap
+// rather than a default.
+inline constexpr uint16_t kChipIdEsp32S3 = 0x0009;
+
 // Pure: no flash, no ESP APIs, so the whole decision is host-testable.
 //
 // Meant to be run on the very first chunk of an upload, before esp_ota_begin
@@ -51,7 +57,15 @@ inline constexpr std::size_t kImagePrefixBytes = 112;
 // Deliberately does NOT compare versions. Re-flashing the version already
 // installed is a legitimate recovery move, and a device that refuses it is a
 // device you cannot rescue with the image you have on hand.
-ImageInfo inspect_image_prefix(const uint8_t* data, std::size_t length);
+//
+// `expected_project` is the project name this image must carry to be accepted,
+// i.e. the name of the firmware that is meant to run here. Callers inside
+// firmware pass esp_app_get_description()->project_name — the running image's
+// own name — so nothing has to be configured and the check means "the same
+// project as what is running".
+ImageInfo inspect_image_prefix(const uint8_t* data, std::size_t length,
+                               const char* expected_project,
+                               uint16_t expected_chip_id = kChipIdEsp32S3);
 
 // ASCII, for the panel and the HTTP response.
 const char* image_verdict_message(ImageVerdict verdict);

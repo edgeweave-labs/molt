@@ -17,7 +17,8 @@ void PrefixInspector::feed(const uint8_t* data, std::size_t length) {
   filled_ += consumed_;
 
   if (filled_ < kImagePrefixBytes) return;
-  info_ = inspect_image_prefix(buffer_, filled_);
+  info_ = inspect_image_prefix(buffer_, kImagePrefixBytes, expected_project_,
+                               expected_chip_id_);
   ready_ = true;
 }
 

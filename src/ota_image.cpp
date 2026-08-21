@@ -11,16 +11,12 @@ namespace {
 // kImagePrefixBytes) instead of computed from struct arithmetic.
 constexpr uint8_t kEspImageMagic = 0xE9;          // esp_image_header_t.magic
 constexpr std::size_t kChipIdOffset = 12;         // esp_image_header_t.chip_id
-constexpr uint16_t kChipIdEsp32S3 = 0x0009;       // ESP_CHIP_ID_ESP32S3
 constexpr std::size_t kDescMagicOffset = 32;      // esp_app_desc_t.magic_word
 constexpr uint32_t kDescMagic = 0xABCD5432;       // ESP_APP_DESC_MAGIC_WORD
 constexpr std::size_t kVersionOffset = 48;        // esp_app_desc_t.version
 constexpr std::size_t kVersionBytes = 32;
 constexpr std::size_t kProjectOffset = 80;        // esp_app_desc_t.project_name
 constexpr std::size_t kProjectBytes = 32;
-
-// Must match the CMake project() name; it is what ends up in the descriptor.
-constexpr char kExpectedProject[] = "layout_carousel";
 
 uint16_t read_u16(const uint8_t* data, std::size_t offset) {
   return static_cast<uint16_t>(data[offset]) |
@@ -48,7 +44,9 @@ std::string read_fixed_string(const uint8_t* data, std::size_t offset,
 
 }  // namespace
 
-ImageInfo inspect_image_prefix(const uint8_t* data, std::size_t length) {
+ImageInfo inspect_image_prefix(const uint8_t* data, std::size_t length,
+                               const char* expected_project,
+                               uint16_t expected_chip_id) {
   ImageInfo info;
   if (data == nullptr || length < kImagePrefixBytes) {
     info.verdict = ImageVerdict::TooShort;
@@ -59,7 +57,7 @@ ImageInfo inspect_image_prefix(const uint8_t* data, std::size_t length) {
     info.verdict = ImageVerdict::NotAnEspImage;
     return info;
   }
-  if (read_u16(data, kChipIdOffset) != kChipIdEsp32S3) {
+  if (read_u16(data, kChipIdOffset) != expected_chip_id) {
     info.verdict = ImageVerdict::WrongChip;
     return info;
   }
@@ -73,7 +71,7 @@ ImageInfo inspect_image_prefix(const uint8_t* data, std::size_t length) {
   info.version = read_fixed_string(data, kVersionOffset, kVersionBytes);
   info.project_name = read_fixed_string(data, kProjectOffset, kProjectBytes);
 
-  if (info.project_name != kExpectedProject) {
+  if (info.project_name != expected_project) {
     info.verdict = ImageVerdict::WrongProject;
     return info;
   }

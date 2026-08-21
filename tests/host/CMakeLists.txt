@@ -13,6 +13,7 @@ add_executable(host_tests
     test_main.cpp
     test_ota_pure.cpp
     test_ota_quiesce.cpp
+    test_ota_layout.cpp
     ../../src/ota_version.cpp
     ../../src/ota_image.cpp
     ../../src/ota_prefix.cpp
@@ -26,7 +27,7 @@ target_include_directories(host_tests PRIVATE ../../include)
 # third-party C under -Werror fails on warnings nobody here can fix.
 set(MOLT_STRICT -Wall -Wextra -Werror)
 set_source_files_properties(
-    test_main.cpp test_ota_pure.cpp test_ota_quiesce.cpp
+    test_main.cpp test_ota_pure.cpp test_ota_quiesce.cpp test_ota_layout.cpp
     ../../src/ota_version.cpp ../../src/ota_image.cpp
     ../../src/ota_prefix.cpp ../../src/ota_quiesce.cpp
     PROPERTIES COMPILE_OPTIONS "${MOLT_STRICT}")

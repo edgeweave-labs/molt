@@ -6,6 +6,8 @@ idf_component_register(
         "src/ota_quiesce.cpp"
         "src/ota_progress.cpp"
         "src/ota_session.cpp"
+        "src/ota.cpp"
+        "src/ota_layout.cpp"
     INCLUDE_DIRS
         "include"
     REQUIRES

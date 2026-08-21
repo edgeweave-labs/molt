@@ -5,6 +5,8 @@
 #include <molt/ota_prefix.hpp>
 #include <molt/ota_progress.hpp>
 #include <molt/ota_session.hpp>
+#include <molt/ota.hpp>
+#include <molt/ota_layout.hpp>
 
 #include <cstdint>
 
@@ -35,4 +37,11 @@ extern "C" void app_main(void) {
 
   ota::Session session(0);
   (void)session.written();
+
+  bool readable = false;
+  (void)ota::pending_verify(readable);
+  (void)ota::update_was_rejected();
+  (void)ota::running_slot_name();
+  const ota::SlotLayout layout = ota::slot_layout();
+  (void)layout.rollback_possible;
 }

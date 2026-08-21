@@ -1,0 +1,54 @@
+#include "molt/ota_layout.hpp"
+
+#include <esp_log.h>
+#include <esp_partition.h>
+
+#include <algorithm>
+#include <limits>
+
+namespace ota {
+namespace {
+
+constexpr char kTag[] = "ota";
+
+}  // namespace
+
+SlotLayout slot_layout() {
+  bool has_factory = false;
+  int ota_slots = 0;
+  std::size_t smallest = std::numeric_limits<std::size_t>::max();
+
+  esp_partition_iterator_t it = esp_partition_find(
+      ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, nullptr);
+  for (; it != nullptr; it = esp_partition_next(it)) {
+    const esp_partition_t* part = esp_partition_get(it);
+    if (part == nullptr) continue;
+    if (part->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) {
+      has_factory = true;
+    } else if (part->subtype >= ESP_PARTITION_SUBTYPE_APP_OTA_0 &&
+               part->subtype <= ESP_PARTITION_SUBTYPE_APP_OTA_15) {
+      ++ota_slots;
+    } else {
+      // A test or bootloader app partition. It is not somewhere an update can
+      // land, so it must not widen min_slot_bytes either.
+      continue;
+    }
+    smallest = std::min(smallest, static_cast<std::size_t>(part->size));
+  }
+  esp_partition_iterator_release(it);
+
+  const SlotLayout layout = classify_slots(
+      has_factory, ota_slots,
+      smallest == std::numeric_limits<std::size_t>::max() ? 0 : smallest);
+
+  // Logged once rather than left to be inferred from a later failure. A device
+  // that cannot roll back is a fact worth seeing before an update, not after.
+  ESP_LOGI(kTag,
+           "layout: factory=%s ota_slots=%d rollback=%s smallest_slot=%u bytes",
+           layout.has_factory ? "yes" : "no", layout.ota_slot_count,
+           layout.rollback_possible ? "possible" : "UNAVAILABLE",
+           static_cast<unsigned>(layout.min_slot_bytes));
+  return layout;
+}
+
+}  // namespace ota

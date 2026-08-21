@@ -77,3 +77,24 @@ HOST_TEST(ota_http_same_authority_rejects_a_host_stripped_hostless) {
   // an explicit default port still matches the same host without one.
   EXPECT_TRUE(ota::same_authority("https://h/a", "https://h:443/b"));
 }
+
+// A hostless authority is hostless regardless of what, if anything, occupies
+// the characters after "://" -- a non-default port, no port at all, or (the
+// case above) a default port that strip_default_port removes. has_host must
+// check for an actual host, not merely for characters being present.
+HOST_TEST(ota_http_same_authority_rejects_hostless_regardless_of_port) {
+  // No default-port stripping applies here, so this exercises has_host's own
+  // check directly rather than the post-strip re-check above.
+  EXPECT_TRUE(!ota::same_authority("https://:8443/a", "https://:8443/b"));
+  // No port at all -- "https:///a" has nothing between "://" and "/".
+  EXPECT_TRUE(!ota::same_authority("https:///a", "https:///b"));
+}
+
+// strip_default_port compares the port as a whole string against "443" or
+// "80", so a near-miss must not be treated as the default: zero-padded,
+// containing the default as a substring, or a truncation of it.
+HOST_TEST(ota_http_same_authority_does_not_fuzzy_match_the_default_port) {
+  EXPECT_TRUE(!ota::same_authority("https://h:0443/a", "https://h/b"));
+  EXPECT_TRUE(!ota::same_authority("https://h:4433/a", "https://h/b"));
+  EXPECT_TRUE(!ota::same_authority("https://h:44/a", "https://h:443/b"));
+}

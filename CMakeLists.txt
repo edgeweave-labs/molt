@@ -8,10 +8,15 @@ idf_component_register(
         "src/ota_session.cpp"
         "src/ota.cpp"
         "src/ota_layout.cpp"
+        "src/ota_http.cpp"
+        "src/ota_source_manifest.cpp"
     INCLUDE_DIRS
         "include"
     REQUIRES
         app_update
+        esp_http_client
     PRIV_REQUIRES
         esp_partition
+        esp-tls
+        json
 )

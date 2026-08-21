@@ -7,6 +7,8 @@
 #include <molt/ota_session.hpp>
 #include <molt/ota.hpp>
 #include <molt/ota_layout.hpp>
+#include <molt/ota_http.hpp>
+#include <molt/ota_source.hpp>
 
 #include <cstdint>
 
@@ -44,4 +46,10 @@ extern "C" void app_main(void) {
   (void)ota::running_slot_name();
   const ota::SlotLayout layout = ota::slot_layout();
   (void)layout.rollback_possible;
+
+  ota::set_request_headers_hook([](esp_http_client_handle_t client) {
+    esp_http_client_set_header(client, "Authorization", "Bearer smoke");
+  });
+  const ota::ReleaseInfo release = ota::check_http_manifest("");
+  (void)release.update_available;
 }

@@ -6,9 +6,9 @@
 #include <esp_log.h>
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
-#include <freertos/semphr.h>
 #include <freertos/task.h>
 
+#include <atomic>
 #include <memory>
 
 #include "molt/ota_http.hpp"
@@ -186,18 +186,23 @@ namespace {
 // cleanly and immediately rather than block the caller until a slot frees
 // up, since the caller may be one that cannot afford to block at all (see
 // start_pull's own doc).
-SemaphoreHandle_t g_pull_busy = nullptr;
+//
+// A plain static atomic, not a lazily-created semaphore: two first-ever
+// callers racing to create the semaphore could each see the handle null,
+// each create their own, and each proceed as if they held the only one --
+// the exact race this guard exists to close. compare_exchange_strong claims
+// the slot atomically with no allocation and nothing to initialise lazily.
+std::atomic<bool> g_pull_busy{false};
 
-// Lazily created on first use: nothing needs this before the first pull
-// request.
 bool claim_pull_slot() {
-  if (g_pull_busy == nullptr) {
-    g_pull_busy = xSemaphoreCreateBinary();
-    if (g_pull_busy == nullptr) return false;
-    xSemaphoreGive(g_pull_busy);  // seed with one token: "available"
-  }
-  return xSemaphoreTake(g_pull_busy, 0) == pdTRUE;
+  bool expected = false;
+  return g_pull_busy.compare_exchange_strong(expected, true);
 }
+
+// Releases the slot claimed by claim_pull_slot. Called on every exit from
+// pull_task that is not esp_restart() (which does not return), and on
+// start_pull's own failure path when the task never got created at all.
+void release_pull_slot() { g_pull_busy.store(false); }
 
 void pull_task(void* argument) {
   // Owns the copy the caller handed over, so the URL cannot go out of scope
@@ -211,7 +216,7 @@ void pull_task(void* argument) {
   // pull_from_url already reported the reason through the progress handler.
   // Nothing to reboot for; the running image is untouched.
   ESP_LOGE(kTag, "firmware pull failed: %s", pull_result_message(result));
-  xSemaphoreGive(g_pull_busy);
+  release_pull_slot();
   vTaskDelete(nullptr);
 }
 
@@ -234,7 +239,7 @@ bool start_pull(const std::string& url) {
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
              static_cast<unsigned>(
                  heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
-    xSemaphoreGive(g_pull_busy);
+    release_pull_slot();
     return false;
   }
   // The task owns it now.

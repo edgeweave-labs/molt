@@ -12,10 +12,14 @@ set(CJSON_DIR "")
 if(DEFINED ENV{IDF_PATH} AND EXISTS $ENV{IDF_PATH}/components/json/cJSON/cJSON.c)
     set(CJSON_DIR $ENV{IDF_PATH}/components/json/cJSON)
 else()
+    # One declaration of the required version (this repo's own .idf-version),
+    # rather than a glob that would silently pick whichever checkout it found
+    # first among possibly several versioned .tools/esp-idf-* directories.
+    file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/../../.idf-version _idf_version LIMIT_COUNT 1)
     set(_probe ${CMAKE_CURRENT_SOURCE_DIR})
     foreach(_level RANGE 8)
-        if(EXISTS ${_probe}/.tools/esp-idf/components/json/cJSON/cJSON.c)
-            set(CJSON_DIR ${_probe}/.tools/esp-idf/components/json/cJSON)
+        if(EXISTS ${_probe}/.tools/esp-idf-${_idf_version}/components/json/cJSON/cJSON.c)
+            set(CJSON_DIR ${_probe}/.tools/esp-idf-${_idf_version}/components/json/cJSON)
             break()
         endif()
         get_filename_component(_probe ${_probe} DIRECTORY)
@@ -26,11 +30,7 @@ if(CJSON_DIR STREQUAL "")
         "cJSON not found, so the manifest parser cannot be built or tested.\n"
         "Fix by either:\n"
         "  . /path/to/esp-idf/export.sh      # exports IDF_PATH; tried first\n"
-        "  ./scripts/bootstrap-idf.sh        # installs into this repo's .tools/\n"
-        "Note the walk-up fallback only finds an ESP-IDF at or above THIS "
-        "repository. A checkout that sits beside a workspace holding the "
-        "toolchain -- rather than inside it -- will not be found that way, "
-        "which is the normal case here, so IDF_PATH is the usual answer.")
+        "  ./scripts/bootstrap-idf.sh        # installs into this repo's .tools/\n")
 endif()
 
 set(CMAKE_CXX_STANDARD 17)

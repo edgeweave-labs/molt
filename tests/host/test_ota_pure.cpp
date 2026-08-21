@@ -43,8 +43,11 @@ HOST_TEST(ota_rollback_decision_acts_only_on_a_pending_image) {
   // Pending, drawing, and reachable: accept it.
   EXPECT_TRUE(rollback_decision(true, true, true, true) ==
               RollbackDecision::MarkValid);
-  // Pending with no sign of life: this board's watchdog will not reset for us,
-  // so the guard has to force the rollback itself.
+  // Pending with no sign of life: the guard cannot rely on a consumer's
+  // watchdog converting a hang into a reset, so it reaches this verdict from
+  // positive evidence and forces the rollback itself. (The origin board is
+  // the case that proved this is needed: its watchdog panic was disabled, so
+  // a bad image would have sat in PENDING_VERIFY forever without this.)
   EXPECT_TRUE(rollback_decision(true, true, false, true) ==
               RollbackDecision::Rollback);
   // Draws perfectly and cannot be reached. This is the one that matters for a
@@ -358,12 +361,16 @@ HOST_TEST(release_notes_normalise_typographic_punctuation_before_the_gate) {
               "Pages 1-2.");
   EXPECT_TRUE(ota::sanitize_release_notes("Faster \xe2\x80\x94 a lot.", 80) ==
               "Faster - a lot.");
-  // Horizontal ellipsis becomes three literal dots, matching this project's
-  // own truncation output rather than clashing with it.
+  // Horizontal ellipsis becomes three literal dots, so the sanitiser's own
+  // truncation output (also three ASCII dots, see the budget test below)
+  // never clashes with an ellipsis that arrived in the source text. The
+  // origin board's UI code made the same substitution for the same reason.
   EXPECT_TRUE(ota::sanitize_release_notes("Still working on it\xe2\x80\xa6",
                                           80) == "Still working on it...");
-  // Bullet becomes a hyphen - this project's own list-marker convention
-  // (see the whitespace-collapse test above, which already writes "- ").
+  // Bullet becomes a hyphen, keeping the output on the fixed, ASCII-only
+  // character set every consumer's display can render (see the
+  // whitespace-collapse test above, which already writes "- "). The origin
+  // board's list-marker convention was the same hyphen.
   EXPECT_TRUE(ota::sanitize_release_notes("\xe2\x80\xa2 Fixed a crash.", 80) ==
               "- Fixed a crash.");
   // Non-breaking space becomes a plain space, then collapses like any other.

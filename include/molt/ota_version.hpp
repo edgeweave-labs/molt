@@ -8,6 +8,13 @@ namespace ota {
 // trailing suffix (so "v1.2.3" and "1.2.3-rc1" both parse). Missing components
 // count as zero, making "1.2" and "1.2.0" equal.
 //
+// Reads at most three components - major.minor.patch - and stops. A fourth
+// component, if either string has one, is never read and never compared:
+// "1.2.3.4" and "1.2.3.9" compare equal. There is no error for this, so a
+// caller that encodes something meaningful (e.g. a build number) in a fourth
+// component will silently get no ordering from it - see is_newer below for
+// what that costs in practice.
+//
 // Returns <0 when a is older, 0 when equal, >0 when a is newer.
 int compare_versions(const std::string& a, const std::string& b);
 
@@ -19,6 +26,15 @@ int compare_versions(const std::string& a, const std::string& b);
 // so an automated path has to decide for itself, and "not older" is not good
 // enough. Anything unparseable answers false, because the failure mode of a
 // false positive here is a device that reinstalls the same firmware forever.
+//
+// Inherits compare_versions's three-component limit: a difference that only
+// shows up in a fourth component is invisible here too. Concretely,
+// is_newer("1.2.3.9", "1.2.3.4") answers false, not true - the two compare
+// equal at major.minor.patch and the ".9"/".4" tail is never looked at. There
+// is no error and no log line; the consumer just never gets offered the
+// update. A caller whose build numbers live past the third component needs
+// to fold that number into patch, or compare it separately, before trusting
+// this.
 bool is_newer(const std::string& candidate, const std::string& running);
 
 }  // namespace ota

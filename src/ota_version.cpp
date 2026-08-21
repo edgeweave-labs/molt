@@ -43,8 +43,10 @@ std::size_t start_of_digits(const std::string& text) {
 int compare_versions(const std::string& a, const std::string& b) {
   std::size_t ia = start_of_digits(a);
   std::size_t ib = start_of_digits(b);
-  // Three passes covers major.minor.patch; a fourth component would need this
-  // raised, but nothing in this project emits one.
+  // Three passes: major.minor.patch. A fourth dotted component, if either
+  // string has one, is left unread past this point and never enters the
+  // comparison - see compare_versions's declaration in ota_version.hpp for
+  // what that silently does to a caller whose scheme has one.
   for (int component = 0; component < 3; ++component) {
     bool digit_a = false;
     bool digit_b = false;

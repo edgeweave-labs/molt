@@ -7,8 +7,8 @@ namespace {
 
 // Layout constants, duplicated here as literals rather than by including
 // esp_app_format.h, so this file compiles for host tests without an ESP-IDF
-// target. Every one was read back out of this project's own built binary (see
-// kImagePrefixBytes) instead of computed from struct arithmetic.
+// target. Every one was confirmed against a real built ESP-IDF application
+// binary (see kImagePrefixBytes) rather than derived from struct arithmetic.
 constexpr uint8_t kEspImageMagic = 0xE9;          // esp_image_header_t.magic
 constexpr std::size_t kChipIdOffset = 12;         // esp_image_header_t.chip_id
 constexpr std::size_t kDescMagicOffset = 32;      // esp_app_desc_t.magic_word

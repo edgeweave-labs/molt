@@ -26,7 +26,6 @@ namespace ota {
 // naming its own list.
 inline constexpr const char* kCredentialHeaders[] = {
     "Authorization", "Proxy-Authorization", "Cookie"};
-inline constexpr std::size_t kCredentialHeaderCount = 3;
 
 #ifndef MOLT_HOST_BUILD
 // Called once per request, immediately after the client is created and before

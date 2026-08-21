@@ -298,11 +298,15 @@ HOST_TEST(release_notes_collapse_markdown_whitespace_to_single_spaces) {
 }
 
 HOST_TEST(release_notes_with_any_non_ascii_byte_are_withheld_entirely) {
-  // A real CJK character: this project's CJK font is a fixed, curated
-  // 121-glyph subset lifted from its own UI strings (check-cjk-font.py), not
-  // a general-purpose font, so a release-body character has no guaranteed
-  // glyph even when it happens to be Chinese - and it is not in the
-  // typography table, so nothing normalises it away.
+  // A real CJK character: Molt cannot know what glyphs a consumer's display
+  // can render, so a non-ASCII byte is withheld entirely rather than
+  // gambled on, and an empty result reads as "no notes," never a failure -
+  // hence the ASCII gate rather than valid-UTF-8. The origin board's CJK
+  // font was a fixed, curated 121-glyph subset built from its own UI
+  // strings, so even a legitimately Chinese release-body character had no
+  // guaranteed glyph there; a consumer whose display is a serial console,
+  // or has no CJK coverage at all, is in the same position or worse - and
+  // it is not in the typography table, so nothing normalises it away.
   EXPECT_TRUE(ota::sanitize_release_notes("Fixed \xe4\xbf\xae\xe5\xbe\xa9.", 80)
                   .empty());
   // An emoji is exactly as unmapped, and exactly as untrustworthy.
@@ -365,8 +369,9 @@ HOST_TEST(release_notes_normalise_typographic_punctuation_before_the_gate) {
   // Non-breaking space becomes a plain space, then collapses like any other.
   EXPECT_TRUE(ota::sanitize_release_notes("No\xc2\xa0" "crash.", 80) ==
               "No crash.");
-  // Rightwards arrow becomes "->", the same substitution this project's own
-  // UI code makes for the identical font reason (render_ota.cpp).
+  // Rightwards arrow becomes "->", the same substitution the origin
+  // board's UI code made for the identical font reason - no guaranteed
+  // glyph on a fixed, curated subset.
   EXPECT_TRUE(ota::sanitize_release_notes("0.1.2 \xe2\x86\x92 0.1.4.", 80) ==
               "0.1.2 -> 0.1.4.");
 }

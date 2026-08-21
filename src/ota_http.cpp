@@ -8,17 +8,27 @@ RequestHeadersHook g_headers_hook = nullptr;
 #endif
 
 // Position of the ':' that starts a port in `authority`, given where its
-// host begins, or npos when there is none. The last ':' in the authority is
-// the port separator -- a userinfo component ("user:pass@host") can contain
-// an earlier colon, which is why this is rfind rather than find, and why a
-// colon found before `host_start` (i.e. inside or before the "://" itself)
-// doesn't count.
+// host begins, or npos when there is none. Two things ahead of the port can
+// themselves contain a colon that is not it, so both are skipped first: a
+// userinfo component ("user:pass@host" -- the password's colon), and a
+// bracketed IPv6 literal ("[::1]" -- every colon inside the brackets). What
+// remains has at most one colon, the port separator.
 std::size_t port_colon(std::string_view authority, std::size_t host_start) {
-  const std::size_t colon = authority.rfind(':');
-  if (colon == std::string_view::npos || colon < host_start) {
-    return std::string_view::npos;
+  // A userinfo component ends at '@'; any colon at or before it (e.g. a
+  // password) is not a port separator. There is at most one '@' in an
+  // authority, so rfind and find agree here.
+  const std::size_t at = authority.rfind('@');
+  if (at != std::string_view::npos && at >= host_start) {
+    host_start = at + 1;
   }
-  return colon;
+  // A bracketed IPv6 literal's colons are part of the address, not a port
+  // separator -- skip past the closing ']'.
+  if (host_start < authority.size() && authority[host_start] == '[') {
+    const std::size_t close = authority.find(']', host_start);
+    if (close == std::string_view::npos) return std::string_view::npos;
+    host_start = close + 1;
+  }
+  return authority.find(':', host_start);
 }
 
 // True when `authority` (a "scheme://..." span, as produced by

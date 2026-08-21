@@ -98,3 +98,57 @@ HOST_TEST(ota_http_same_authority_does_not_fuzzy_match_the_default_port) {
   EXPECT_TRUE(!ota::same_authority("https://h:4433/a", "https://h/b"));
   EXPECT_TRUE(!ota::same_authority("https://h:44/a", "https://h:443/b"));
 }
+
+// Default-port stripping must be symmetric and must not care what, if
+// anything, follows the authority. If either side's explicit ":443"/":80"
+// only got stripped in one direction, or stripping broke on an authority
+// that runs to the end of the string (or to a '?' or '#' rather than a '/'),
+// these would start comparing "different" for hosts that are in fact the
+// same endpoint.
+HOST_TEST(ota_http_same_authority_normalises_the_default_port_at_every_authority_boundary) {
+  // Both sides spelling out the default explicitly must still match --
+  // stripping isn't only ever applied to one side of the comparison.
+  EXPECT_TRUE(ota::same_authority("https://h:443/a", "https://h:443/b"));
+  // The already-tested http-default shape, with the explicit port on the
+  // other argument -- stripping can't be an artifact of argument order.
+  EXPECT_TRUE(ota::same_authority("http://h:80/a", "http://h/b"));
+  // No path at all: the authority runs to the end of the string, not to a
+  // '/'. url_authority's end-of-authority-is-end-of-string case has to
+  // survive strip_default_port too.
+  EXPECT_TRUE(ota::same_authority("https://h:443", "https://h"));
+  // A query with no path: the authority ends at '?', not '/'.
+  EXPECT_TRUE(ota::same_authority("https://h:443?q", "https://h?q"));
+  // A fragment with no path: the authority ends at '#', not '/'.
+  EXPECT_TRUE(ota::same_authority("https://h:443#f", "https://h#f"));
+}
+
+// port_colon locates the port with rfind(':'), which would misidentify a
+// colon inside a bracketed IPv6 literal or a userinfo password as the port
+// separator if it weren't first skipping past both. These pin the correct
+// behaviour directly: an IPv6 literal's own colons are never mistaken for a
+// port, and default-port stripping still reaches through a userinfo
+// component to the real port colon after it.
+HOST_TEST(ota_http_same_authority_handles_ipv6_literals) {
+  // A non-default port is still real on an IPv6 literal.
+  EXPECT_TRUE(ota::same_authority("https://[::1]:8443/a", "https://[::1]:8443/b"));
+  // The default port strips away for an IPv6 literal exactly as it does for
+  // a name -- the fix this suite exists for must reach this shape too.
+  EXPECT_TRUE(ota::same_authority("https://[::1]:443/a", "https://[::1]/b"));
+  // Two different literals are two different hosts.
+  EXPECT_TRUE(!ota::same_authority("https://[::1]/a", "https://[::2]/b"));
+  // A literal is never the same host as a name, even unadorned.
+  EXPECT_TRUE(!ota::same_authority("https://[::1]/a", "https://h/b"));
+}
+
+HOST_TEST(ota_http_same_authority_handles_userinfo_with_password) {
+  // Userinfo carrying a password is still userinfo: deliberately different,
+  // same as the bare-username case already covered above.
+  EXPECT_TRUE(!ota::same_authority("https://u:p@h/a", "https://h/b"));
+  // Identical userinfo-with-password authorities still match each other.
+  EXPECT_TRUE(ota::same_authority("https://u:p@h/a", "https://u:p@h/b"));
+  // Default-port stripping must find the real port colon that comes after
+  // the userinfo, not the password's colon -- otherwise this would either
+  // strip nothing (leaving ":443" unmatched against no port) or strip the
+  // wrong substring.
+  EXPECT_TRUE(ota::same_authority("https://u:p@h:443/a", "https://u:p@h/b"));
+}

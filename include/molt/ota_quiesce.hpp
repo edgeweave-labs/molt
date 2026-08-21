@@ -55,6 +55,17 @@ int quiesce_hook_count();
 // Runs every registered hook in registration order, and returns how many were
 // called. Safe to call with none registered.
 //
+// This runs before esp_ota_begin, with no inverse: there is no
+// un-quiesce/resume hook, and this file defines none. If esp_ota_begin then
+// fails -- a bad slot, the rollback guard refusing a new write while the
+// running image is still unconfirmed, a flash error -- every hook has
+// already run and the running firmware carries on with its hardware left
+// quiesced, because nothing tells it the write never started. A consumer
+// that cares about that today has to notice the failure itself (through the
+// progress handler or the caller's own return path) and put its hardware
+// back the way it wants. No un-quiesce hook is added here speculatively --
+// add one if and when a consumer actually registers a hook and needs it.
+//
 // The budget is advisory by construction. A hook is a plain synchronous call,
 // so a hook that hangs cannot be interrupted from here - and a slow hook must
 // never be allowed to prevent the write, because the write is the recovery

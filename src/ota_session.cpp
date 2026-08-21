@@ -92,10 +92,24 @@ esp_err_t Session::open_slot() {
     ESP_LOGE(kTag,
              "cannot open a new slot: the running image has not yet been "
              "marked valid (rollback guard pending)");
+    // handle_ was never written on this branch -- the check above runs
+    // before esp_ota_begin inserts its ops-list entry -- but there is
+    // nothing unsafe about calling esp_ota_abort on it anyway: with no entry
+    // for handle_ (0), it answers a harmless ESP_ERR_NOT_FOUND.
+    (void)esp_ota_abort(handle_);
+    handle_ = 0;
     return result;
   }
   if (result != ESP_OK) {
     ESP_LOGE(kTag, "esp_ota_begin failed: %s", esp_err_to_name(result));
+    // esp_ota_begin() inserts its ops-list entry and writes *out_handle
+    // *before* it erases the slot (see app_update/esp_ota_ops.c), so a
+    // failure past that point -- most commonly the erase itself failing --
+    // still leaves a live entry behind handle_. open_ is still false here,
+    // so Session::abort() would skip it and that entry would leak for the
+    // life of the device. Abort explicitly instead of relying on open_.
+    (void)esp_ota_abort(handle_);
+    handle_ = 0;
     return result;
   }
   open_ = true;

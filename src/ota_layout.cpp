@@ -35,6 +35,9 @@ SlotLayout slot_layout() {
     }
     smallest = std::min(smallest, static_cast<std::size_t>(part->size));
   }
+  // Deliberate no-op: the loop above already ran `it` to NULL, releasing it
+  // along the way. See ota.cpp's update_was_rejected() for the full
+  // reasoning behind keeping this trailing call anyway.
   esp_partition_iterator_release(it);
 
   const SlotLayout layout = classify_slots(

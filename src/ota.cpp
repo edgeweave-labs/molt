@@ -67,6 +67,12 @@ bool update_was_rejected() {
     }
     it = esp_partition_next(it);
   }
+  // Deliberate no-op, not a stray leftover: esp_partition_next already
+  // released `it` and returned NULL once the list ran out (see
+  // esp_partition/partition.c), and esp_partition_iterator_release documents
+  // NULL as a safe argument. IDF's own esp_partition_verify keeps the same
+  // trailing release after its loop for the same reason -- see also
+  // ota_layout.cpp's slot_layout(), which has the identical pattern.
   esp_partition_iterator_release(it);
   return rejected;
 }

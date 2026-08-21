@@ -180,6 +180,14 @@ esp_err_t Session::finish() {
     return ESP_ERR_INVALID_SIZE;
   }
 
+  // Set before esp_ota_end() is even called, not to forbid a retry -- there
+  // is nothing left to retry. esp_ota_end() removes and frees the ops-list
+  // entry behind `handle_` on every path, success or failure (see
+  // app_update/esp_ota_ops.c, its LIST_REMOVE/free in cleanup), so calling it
+  // again on the same handle would only fail to find it. And when it does
+  // fail, the reason is that the bytes already written are wrong -- a
+  // truncated or corrupted transfer the header could not have caught --
+  // which finalising the same slot again cannot repair.
   publish(Phase::Writing);
   finished_ = true;
   open_ = false;

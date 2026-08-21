@@ -87,7 +87,22 @@ PullResult pull_from_url(const std::string& url) {
            total > 0 ? "size known" : "size unknown (chunked)");
 
   Session session(total);
-  auto buffer = std::make_unique<uint8_t[]>(kChunkBytes);
+  // Internal RAM, not the default allocator. esp_flash_write() (see
+  // spi_flash/esp_flash_api.c) only writes a source buffer directly when it
+  // is already in internal DRAM; otherwise it copies through a 32-byte
+  // on-stack bounce buffer (`uint32_t temp_buf[8]`), turning one 4 KiB write
+  // into 128 tiny ones. On a project that mallocs from PSRAM by default this
+  // buffer would otherwise land there and pay that on every chunk of the
+  // whole download. Do not "simplify" this back to make_unique.
+  struct HeapCapsDeleter {
+    void operator()(uint8_t* p) const { heap_caps_free(p); }
+  };
+  std::unique_ptr<uint8_t[], HeapCapsDeleter> buffer(static_cast<uint8_t*>(
+      heap_caps_malloc(kChunkBytes, MALLOC_CAP_INTERNAL)));
+  if (buffer == nullptr) {
+    report_failure("Could not allocate the download buffer");
+    return PullResult::TransportFailed;
+  }
   for (;;) {
     const int read = esp_http_client_read(
         client, reinterpret_cast<char*>(buffer.get()), kChunkBytes);

@@ -5,59 +5,59 @@
 
 namespace ota {
 
-// Turns a GitHub release's free-text `body` into something safe to put on
-// this panel, or an empty string when it is not. Header-only, like
-// ota_decision.hpp: small enough that a .cpp would only add a file to find.
+// Turns a GitHub release's free-text `body` into something safe to show on
+// whatever diagnostic surface a consumer has, or an empty string when it is
+// not. Header-only, like ota_decision.hpp: small enough that a .cpp would
+// only add a file to find.
 //
-// Why free text is trustworthy here at all, when a LAN push's claimed
-// version never is (see app_core::OtaData::version's own comment): this
-// text only ever reaches here after ota_release.cpp's TLS fetch of
+// Why free text is trustworthy here at all, when a value arriving over a LAN
+// push never is: this text only ever reaches here after a TLS fetch of
 // api.github.com, checked against the certificate bundle. TLS proves the
-// bytes came from GitHub; GitHub proves the repository owner published
-// them. A LAN push has no such chain - whoever is pushing chose that text -
-// which is exactly why OtaData::version is read out of the image's own
-// descriptor instead of believed from the sender. The same reasoning is why
-// nothing in this file is ever reachable from that path: app_core::OtaData,
-// which is all a LAN push's confirm prompt (ota_confirm.cpp, driven from
-// components/wifi_provision/portal.cpp) ever gets to populate, has no notes
-// field to carry one. That omission is deliberate, not an oversight to fill
-// in later - see app_snapshot.hpp's own comment on OtaData.
+// bytes came from GitHub; GitHub proves the repository owner published them.
+// A LAN push has no such chain - whoever is pushing chose that text - which
+// is the same reasoning behind ota_image.hpp reading an image's version and
+// project name out of the image's own descriptor instead of believing
+// whatever a sender claims. The board this was extracted from carried that
+// principle one step further and gave a LAN push's confirmation data no
+// notes field to populate at all, so nothing in this file was ever
+// reachable from that path there; Molt does not enforce that on a
+// consumer's behalf, but the reasoning for keeping it that way is the same.
 //
-// ASCII only, not "whatever this app's UI already knows how to draw": the
-// CJK glyphs this panel can render are a fixed, curated 121-character
-// subset lifted from this app's own compiled-in strings (see
-// scripts/check-cjk-font.py, which checks exactly that set against
-// components/ui/ui_strings.cpp at build time - it has no opinion on text
-// that never passes through ui_strings.cpp at all). A release body is free
-// text written months from now, so nothing about that subset - or about
-// Montserrat's own glyph range - is guaranteed to cover it.
+// ASCII only, not "whatever a consumer's UI already knows how to draw":
+// Molt has no way to know what glyphs a consumer's rendering surface
+// supports, or even whether it renders text at all rather than logging it to
+// a serial console. A release body is free text written months from now, so
+// nothing about any particular font's glyph range is guaranteed to cover it,
+// and a library that assumed one consumer's curated character set would be
+// wrong for the next consumer by construction.
 //
-// Confirmed rather than assumed, by reading LVGL's own fallback path
-// (lv_font.c's lv_font_get_glyph_dsc, lv_draw_label.c's draw_letter_cb,
-// lv_draw_sw_letter.c's draw_letter_cb): with
-// CONFIG_LV_USE_FONT_PLACEHOLDER=y (this project's setting), a codepoint
-// missing from every font in the fallback chain does not draw blank - it
-// draws a visible bordered box, one per missing character. That rules out
-// "render only the characters that exist": for a body that is mostly a
-// non-Latin script, or that uses a smart quote or an em dash Montserrat's
-// own glyph range was never checked against, the result would be a sentence
-// with words silently missing and boxes left in their place, which is worse
-// than showing nothing. So this takes the plainest option instead: if the
-// body is not already plain ASCII once whitespace is collapsed, there is
-// nothing trustworthy to show, and saying nothing is the honest rendering -
-// the same principle the LAN-push path applies above, for a different
-// reason.
+// The board this was extracted from confirmed why "render only the
+// characters that exist" is not a safe fallback, by reading its renderer's
+// (LVGL's) own behaviour: a codepoint missing from every font in its
+// fallback chain did not draw blank there - it drew a visible bordered box,
+// one per missing character. For a body that is mostly a non-Latin script,
+// or that uses a character outside that font's range, the result would have
+// been a sentence with words silently missing and boxes left in their
+// place, which is worse than showing nothing. A different consumer's
+// surface might drop an unsupported glyph instead, or mis-render it some
+// other way - Molt does not get to assume which, so it takes the plainest
+// option that is safe regardless: if the body is not already plain ASCII
+// once whitespace is collapsed, there is nothing trustworthy to show, and
+// saying nothing is the honest result - the same principle the LAN-push
+// case applies above, for a different reason.
 //
-// The operator has decided release notes will be written in English, which
-// settles that this gate's shape is right - no Chinese fallback string is
-// needed. It does not settle "is pure ASCII", though: GitHub's own editor
-// (and most editors) turns a plain apostrophe into a curly one, an em dash
-// into U+2014, "..." into U+2026, on their own, without the author ever
-// choosing to type a non-ASCII character. Withholding the whole body over a
-// keystroke nobody made on purpose is a worse failure than the one this
-// gate exists to prevent, so the handful of well-known offenders below are
-// normalised to the ASCII character they visually stand in for *before* the
-// gate runs.
+// This gate assumes release notes are written in English; there is no
+// non-English fallback. It does not assume "is pure ASCII", though:
+// GitHub's own editor (and most editors) turns a plain apostrophe into a
+// curly one, an em dash into U+2014, "..." into U+2026, on their own,
+// without the author ever choosing to type a non-ASCII character.
+// Withholding the whole body over a keystroke nobody made on purpose is a
+// worse failure than the one this gate exists to prevent, so the handful of
+// well-known offenders below are normalised to the ASCII character they
+// visually stand in for *before* the gate runs. The result is that
+// non-ASCII input yields an empty result, and that empty result is meant to
+// read as "no notes available" rather than as an error - callers should not
+// treat it as one.
 //
 // This is substitution, not the partial rendering rejected above: every
 // mapping here replaces one character with the ASCII punctuation mark it is
@@ -68,22 +68,22 @@ namespace ota {
 // still non-ASCII after this table is exactly as untrustworthy as before and
 // is still withheld whole, with a diagnostic logged - see
 // sanitize_release_notes_diagnostic() below - rather than silently.
-// A signature over the body would let a LAN push earn this same trust
-// later - the operator's own follow-on, not built here. It would have to be
-// an application-level check: this project does not burn eFuses, so
-// hardware-rooted secure boot is off the table, and an app-level signature
-// check has weaker guarantees than one the bootloader itself enforces.
-// Getting that trade-off right deserves its own pass, not a rider on this
-// one.
+// A signature over the body could let a LAN push earn this same trust
+// later - not built here. It would have to be an application-level check,
+// and an app-level signature has weaker guarantees than one a bootloader
+// enforces via hardware secure boot - so it is only worth reaching for on a
+// consumer that has decided against hardware secure boot in the first
+// place. Getting that trade-off right deserves its own pass, not a rider on
+// this one.
 //
 // Truncates to `max_chars`, cutting on the nearest earlier word boundary
 // where there is one, with a literal "..." (never U+2026 - that is exactly
-// the kind of character this function exists to keep off the panel).
-// `max_chars` is a plain character count, not a measured pixel width - an
-// approximation, not the exact-fit measurement this project uses for its
-// own compiled-in strings, because ota_release.cpp (the only caller) is a
-// network component with no LVGL linked in at all, so it has no font
-// metrics to measure against even if it wanted to.
+// the kind of character this function exists to keep out). `max_chars` is a
+// plain character count, not a measured pixel width - an approximation, not
+// an exact-fit measurement, because this header cannot assume a caller has
+// any font metrics to measure against. (The origin board's own caller was a
+// network component with no LVGL linked in at all, so even there no such
+// metrics were available.)
 
 // One typographic character GitHub's editor is known to substitute for a
 // plain keystroke, and the single ASCII character it stands in for. `utf8`
@@ -111,10 +111,10 @@ inline constexpr TypographyMapping kTypographyMappings[] = {
     {"\xe2\x80\xa2", '-', nullptr},   // U+2022 BULLET
     {"\xc2\xa0", ' ', nullptr},       // U+00A0 NO-BREAK SPACE
     {"\xe2\x80\xa6", 0, "..."},       // U+2026 HORIZONTAL ELLIPSIS
-    {"\xe2\x86\x92", 0, "->"},        // U+2192 RIGHTWARDS ARROW - this project
-                                      // writes "->" rather than the glyph
-                                      // itself elsewhere too (render_ota.cpp),
-                                      // for the same font reason.
+    {"\xe2\x86\x92", 0, "->"},        // U+2192 RIGHTWARDS ARROW - the origin
+                                      // board's own UI code wrote "->" rather
+                                      // than the glyph itself elsewhere too,
+                                      // for the same font-coverage reason.
 };
 
 inline std::string normalize_typography(const std::string& raw) {
@@ -135,7 +135,9 @@ inline std::string normalize_typography(const std::string& raw) {
 
 // What sanitize_release_notes() below could not tell a log line without
 // pulling in ESP-IDF logging, which this header cannot depend on and still
-// stay host-testable (see ota_release.cpp, the only place that logs it).
+// stay host-testable. A caller that wants a log line - the origin board's
+// network component did, and any consumer that logs diagnostics likely will
+// too - reaches for this instead.
 struct ReleaseNotesResult {
   // The sanitized, truncated excerpt - empty when there was nothing to show,
   // for either reason below.

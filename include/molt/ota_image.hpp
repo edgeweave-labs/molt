@@ -37,8 +37,8 @@ struct ImageInfo {
 // 24-byte esp_image_header_t, an 8-byte esp_image_segment_header_t, and
 // enough of the esp_app_desc_t that follows to reach the end of project_name.
 //
-// Offsets confirmed against this project's own build/layout_carousel.bin
-// rather than derived from struct arithmetic: magic 0xE9 at 0, chip id at 12,
+// Offsets confirmed against a real built ESP-IDF application binary rather
+// than derived from struct arithmetic: magic 0xE9 at 0, chip id at 12,
 // descriptor magic 0xABCD5432 at 32, version at 48, project name at 80.
 inline constexpr std::size_t kImagePrefixBytes = 112;
 

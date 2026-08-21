@@ -14,12 +14,17 @@ inline constexpr int kMaxQuiesceHooks = 4;
 // Called on the task that is about to write firmware, immediately before
 // esp_ota_begin(), so a module can put its hardware somewhere safe first.
 //
-// The incident this exists for: a push sent while AirPlay was playing produced
-// loud noise from the speaker and then failed. The mechanism is the amplifier
-// being left enabled with an undriven input - see
-// docs/design/2026-08-20-quiescing-modules-before-an-ota-write.md, and note
-// that a hook which merely stops feeding the codec reproduces the fault it was
-// added to prevent. GPIO46 has to drop before the codec stops being fed.
+// The incident this exists for, on the RLCD-4.2 board this was extracted
+// from: a push sent while AirPlay was playing produced loud noise from the
+// speaker and then failed. The mechanism was the amplifier being left
+// enabled with an undriven input - the amplifier's enable GPIO had to drop
+// *before* the codec stopped being fed, and a hook that only stopped feeding
+// the codec would have reproduced the exact fault it was added to prevent.
+// (See the quiescing design note in the RLCD-4.2 project for the full
+// writeup; Molt itself carries no docs/ directory.) The general lesson - order
+// matters when a hook is shutting down hardware that can be left in a bad
+// state by stopping things in the wrong sequence - applies to any module a
+// consumer registers here, not just audio.
 //
 // Contract:
 //   - Runs synchronously, on the writer's task, before the first erase.
@@ -39,8 +44,8 @@ using QuiesceHook = void (*)();
 // find out at registration time.
 //
 // Not thread-safe and not meant to be: registration happens once per module
-// during startup, from app_main's single init path, the same as
-// register_tray_indicator().
+// during startup, from a single init path, the same pattern a consumer
+// typically already uses to wire up its other init-time registries.
 bool register_quiesce_hook(QuiesceHook hook);
 
 // How many hooks are registered. For tests and for the log line that says
@@ -51,9 +56,9 @@ int quiesce_hook_count();
 // called. Safe to call with none registered.
 //
 // The budget is advisory by construction. A hook is a plain synchronous call,
-// so a hook that hangs cannot be interrupted from here - and the ADR requires
-// that a slow hook must never prevent the write, because the write is the
-// recovery path for broken firmware. What this function can do, and does, is
+// so a hook that hangs cannot be interrupted from here - and a slow hook must
+// never be allowed to prevent the write, because the write is the recovery
+// path for broken firmware. What this function can do, and does, is
 // refuse to *start* further hooks once the budget is spent, and log the
 // overrun so a module that misbehaves is named rather than merely suspected.
 // Bounding a single hook would need a task per hook and the ability to abandon

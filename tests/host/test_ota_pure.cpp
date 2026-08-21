@@ -13,7 +13,9 @@
 namespace {
 
 // A byte-for-byte stand-in for the prefix of a real image, with the same field
-// offsets that were read back out of build/molt_test_project.bin.
+// offsets that were read back out of a real built application binary from
+// the board this library was extracted from (not derived from struct
+// arithmetic - see kImagePrefixBytes's own comment).
 std::vector<uint8_t> valid_prefix(const char* project = "molt_test_project",
                                   const char* version = "0.1.0") {
   std::vector<uint8_t> image(ota::kImagePrefixBytes, 0);

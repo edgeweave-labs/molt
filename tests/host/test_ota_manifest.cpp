@@ -83,5 +83,14 @@ HOST_TEST(ota_manifest_notes_are_optional_and_sanitised) {
       std::string(R"({"version":"0.2.0","url":"https://h.example/f","notes":")") +
       std::string(200, 'a') + R"("})";
   EXPECT_TRUE(ota::parse_manifest(body.c_str(), "0.1.0", long_notes));
-  EXPECT_TRUE(long_notes.notes.size() <= ota::kMaxNotesChars);
+  // 200 identical characters are a single word with no boundary inside the
+  // truncation budget, so the cut falls back to a hard cut at budget length
+  // (kMaxNotesChars - 3) rather than at a word boundary -- confirmed by
+  // observing sanitize_release_notes() directly rather than assumed from the
+  // source: it returns (kMaxNotesChars - 3) 'a's followed by "...", not the
+  // empty string a too-loose size check would also have accepted.
+  EXPECT_TRUE(long_notes.notes.size() == ota::kMaxNotesChars);
+  EXPECT_TRUE(long_notes.notes.substr(0, ota::kMaxNotesChars - 3) ==
+              std::string(ota::kMaxNotesChars - 3, 'a'));
+  EXPECT_TRUE(long_notes.notes.substr(ota::kMaxNotesChars - 3) == "...");
 }

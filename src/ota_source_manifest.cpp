@@ -89,9 +89,9 @@ ReleaseInfo check_http_manifest(const char* url) {
   config.url = url;
   config.method = HTTP_METHOD_GET;
   config.timeout_ms = kTimeoutMs;
-  // Never disable this. The endpoint is reachable from the internet and the
-  // header the hook attaches is the only credential, so a plaintext hop would
-  // hand it away.
+  // Never disable this. Without it, an impersonator -- not an eavesdropper --
+  // receives the header the hook attaches, the only credential this endpoint
+  // has.
   config.crt_bundle_attach = esp_crt_bundle_attach;
 
   esp_http_client_handle_t client = esp_http_client_init(&config);

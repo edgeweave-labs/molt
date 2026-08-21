@@ -65,7 +65,7 @@ bool parse_manifest(const char* json, const char* running_version,
   out.version = version;
   out.firmware_url = url;
   // Anything unparseable on either side answers false -- see ota_version.hpp.
-  // The ePaper board is in exactly that state until PROJECT_VER is set, so
+  // A device that has never had PROJECT_VER set is in exactly that state, so
   // this abstains rather than reinstalling forever.
   out.update_available =
       is_newer(out.version, running_version != nullptr ? running_version : "");

@@ -12,9 +12,10 @@
 
 namespace ota {
 
-// The single write path both feeders share: a browser upload streaming a
-// request body, and a URL pull streaming an HTTP response. Neither knows
-// anything about partitions or validation; they only supply bytes.
+// The single write path every feeder shares: whatever the feeder is -- a URL
+// pull streaming an HTTP response, or another transport a consumer builds on
+// this -- it only supplies bytes. Neither partitions nor validation are its
+// concern.
 //
 // Not thread-safe and not meant to be: one update at a time, owned by the task
 // feeding it.

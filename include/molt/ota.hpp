@@ -40,7 +40,8 @@ void rollback_and_reboot();
 bool update_was_rejected();
 
 // Human-readable running-slot name ("factory", "ota_0", ...) for logs and for
-// the on-screen detail line. Empty when it cannot be determined.
+// whatever status surface a consumer has -- a display, a serial console, or
+// both. Empty when it cannot be determined.
 std::string running_slot_name();
 
 }  // namespace ota

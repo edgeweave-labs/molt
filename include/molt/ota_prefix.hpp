@@ -8,7 +8,7 @@
 namespace ota {
 
 // Accumulates the first kImagePrefixBytes of an upload so the image can be
-// judged before esp_ota_begin erases a 3 MiB slot.
+// judged before esp_ota_begin erases the app slot it would land in.
 //
 // A feeder does not get to choose its chunk sizes: an HTTP body arrives in
 // whatever pieces the stack hands over, and the first one is routinely smaller

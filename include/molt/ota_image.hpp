@@ -27,8 +27,10 @@ enum class ImageVerdict : uint8_t {
 
 struct ImageInfo {
   ImageVerdict verdict = ImageVerdict::TooShort;
-  // Populated only when the descriptor was readable; both are shown on the
-  // panel and logged, so they are worth extracting even for a rejected image.
+  // Populated only when the descriptor was readable; both are worth
+  // surfacing to whatever a consumer uses to report status -- a log line, a
+  // serial console, a display -- so they are worth extracting even for a
+  // rejected image.
   std::string version;
   std::string project_name;
 };
@@ -51,8 +53,10 @@ inline constexpr uint16_t kChipIdEsp32S3 = 0x0009;
 // Pure: no flash, no ESP APIs, so the whole decision is host-testable.
 //
 // Meant to be run on the very first chunk of an upload, before esp_ota_begin
-// erases anything. Erasing a 3 MiB slot to discover on the last byte that the
-// user picked the wrong file destroys the working spare copy for nothing.
+// erases anything. Erasing a whole app slot to discover on the last byte that
+// the user picked the wrong file destroys the working spare copy for
+// nothing, regardless of how large that slot happens to be on a given
+// device's partition table.
 //
 // Deliberately does NOT compare versions. Re-flashing the version already
 // installed is a legitimate recovery move, and a device that refuses it is a

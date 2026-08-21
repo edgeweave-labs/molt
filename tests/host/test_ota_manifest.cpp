@@ -30,8 +30,8 @@ HOST_TEST(ota_manifest_reports_an_update_only_for_a_genuinely_newer_version) {
 }
 
 // An unparseable running version must never read as "anything is newer": that
-// is a device that reinstalls firmware forever. The ePaper board ships in
-// exactly this state until PROJECT_VER is set, so it is not hypothetical.
+// is a device that reinstalls firmware forever. A build with no PROJECT_VER
+// set yet ships in exactly this state, so it is not hypothetical.
 HOST_TEST(ota_manifest_refuses_to_compare_against_an_unparseable_version) {
   const char* json = R"({"version":"0.2.0","url":"https://h.example/f"})";
 

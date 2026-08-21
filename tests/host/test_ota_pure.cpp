@@ -390,7 +390,7 @@ HOST_TEST(release_notes_longer_than_the_budget_ellipsise_on_a_word_boundary) {
       40);
   // Within budget including the ellipsis, and the ellipsis is three literal
   // ASCII dots - never U+2026, which is exactly the kind of character this
-  // function exists to keep off the panel.
+  // function exists to keep out of a consumer's output.
   EXPECT_TRUE(result.size() <= 40);
   EXPECT_TRUE(result.substr(result.size() - 3) == "...");
   // Cut on a word boundary, not mid-word: the text up to the cut must be a

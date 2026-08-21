@@ -67,7 +67,8 @@ ImageInfo inspect_image_prefix(const uint8_t* data, std::size_t length,
                                const char* expected_project,
                                uint16_t expected_chip_id = kChipIdEsp32S3);
 
-// ASCII, for the panel and the HTTP response.
+// ASCII and short: safe anywhere, a log line, an HTTP response, or a
+// display of unknown character coverage.
 const char* image_verdict_message(ImageVerdict verdict);
 
 }  // namespace ota

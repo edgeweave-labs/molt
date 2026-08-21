@@ -80,6 +80,19 @@ esp_err_t Session::open_slot() {
   const std::size_t erase_size =
       total_ > 0 ? total_ : static_cast<std::size_t>(OTA_SIZE_UNKNOWN);
   const esp_err_t result = esp_ota_begin(partition_, erase_size, &handle_);
+  if (result == ESP_ERR_OTA_ROLLBACK_INVALID_STATE) {
+    // Distinct from a generic esp_ota_begin failure: nothing about flash or
+    // the partition is wrong here. CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
+    // leaves the running image ESP_OTA_IMG_PENDING_VERIFY until something
+    // confirms it (ota::mark_valid), and esp_ota_begin refuses to open a new
+    // slot for as long as that is true -- a device with a five-minute
+    // verification window that is asked to install twice in a row will hit
+    // this on the second attempt.
+    ESP_LOGE(kTag,
+             "cannot open a new slot: the running image has not yet been "
+             "marked valid (rollback guard pending)");
+    return result;
+  }
   if (result != ESP_OK) {
     ESP_LOGE(kTag, "esp_ota_begin failed: %s", esp_err_to_name(result));
     return result;

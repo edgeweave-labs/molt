@@ -13,6 +13,12 @@ enum class PullResult : uint8_t {
   TransportFailed,
   ImageRejected,
   WriteFailed,
+  // esp_ota_begin refused a new slot because the running image is still
+  // ESP_OTA_IMG_PENDING_VERIFY (CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE). No
+  // slot can be written until that image is marked valid (ota::mark_valid)
+  // or rolled back -- this is not a flash fault, so it is distinguished from
+  // WriteFailed rather than folded into it.
+  RollbackPending,
 };
 
 // Downloads firmware over HTTPS and feeds it through the same ota::Session the

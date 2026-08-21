@@ -118,6 +118,17 @@ PullResult pull_from_url(const std::string& url) {
       report_failure(image_verdict_message(session.verdict()));
       return PullResult::ImageRejected;
     }
+    if (written == ESP_ERR_OTA_ROLLBACK_INVALID_STATE) {
+      // esp_ota_begin refuses a new slot while the running image is still
+      // ESP_OTA_IMG_PENDING_VERIFY (CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE).
+      // That is not a flash write failure -- the flash is fine -- so it gets
+      // its own PullResult rather than being folded into WriteFailed, which
+      // would tell whoever installs twice in a row that the flash is broken
+      // when what is actually true is "wait for the verification window".
+      report_failure(
+          "Running firmware not yet confirmed; cannot start an update");
+      return PullResult::RollbackPending;
+    }
     if (written != ESP_OK) {
       report_failure("Could not write to flash");
       return PullResult::WriteFailed;
@@ -148,6 +159,8 @@ const char* pull_result_message(PullResult result) {
       return "Downloaded file is not valid firmware";
     case PullResult::WriteFailed:
       return "Could not write the firmware to flash";
+    case PullResult::RollbackPending:
+      return "Update blocked: running firmware not yet confirmed";
   }
   return "Update failed";
 }

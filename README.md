@@ -29,6 +29,10 @@ Endpoints are function arguments, never Kconfig. Molt has no build-time
 options at all: anything a device gets to decide, it decides by what it calls
 and what it passes.
 
+With `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` set, an update cannot start until
+the running image has been confirmed (`ota::mark_valid`) — `pull_from_url`
+reports `PullResult::RollbackPending` until then.
+
 ## Development
 
 Run the host checks with:

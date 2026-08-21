@@ -19,10 +19,11 @@ constexpr char kTag[] = "ota";
 // return null for a running image, but the fallback is spelled out anyway
 // because "" would accept nothing rather than everything, which is the safe
 // direction if that ever stops being true.
-Session::Session(std::size_t total_bytes)
+Session::Session(std::size_t total_bytes, uint16_t expected_chip_id)
     : prefix_(esp_app_get_description() != nullptr
                   ? esp_app_get_description()->project_name
-                  : ""),
+                  : "",
+              expected_chip_id),
       total_(total_bytes) {}
 
 Session::~Session() { abort(); }

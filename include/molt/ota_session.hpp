@@ -25,7 +25,14 @@ class Session {
   // than inventing a figure; how a consumer renders "unknown" is up to it —
   // the origin board that motivated this rendered a plain "working" state on
   // its display.
-  explicit Session(std::size_t total_bytes);
+  //
+  // expected_chip_id is forwarded to the PrefixInspector that judges every
+  // upload; it defaults to kChipIdEsp32S3 because both of Molt's current
+  // consumers are ESP32-S3 boards. A device built for another chip passes its
+  // own ESP_CHIP_ID_* here -- see ota_image.hpp's own comment on why this is
+  // a parameter rather than a fixed default with no way out.
+  explicit Session(std::size_t total_bytes,
+                   uint16_t expected_chip_id = kChipIdEsp32S3);
   ~Session();
 
   Session(const Session&) = delete;

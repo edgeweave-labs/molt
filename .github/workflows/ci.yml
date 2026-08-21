@@ -9,22 +9,72 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # .idf-version is the single source of truth for the ESP-IDF version.
+      # Read and validate it here (mirrors scripts/bootstrap-idf.sh) instead
+      # of naming a version in the action input directly, so the workflow
+      # can never drift from what the repository declares.
+      - name: Derive ESP-IDF version
+        id: idf-version
+        shell: bash
+        run: |
+          version="$(cat .idf-version)"
+          lines="$(wc -l < .idf-version | tr -d ' ')"
+          if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "$lines" != "1" ]]; then
+            echo "error: .idf-version must contain exactly one vMAJOR.MINOR.PATCH line" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       # The manifest parser compiles against ESP-IDF's own cJSON rather than a
       # vendored copy, so the host suite needs the toolchain present even
       # though nothing here runs on hardware. tests/host/CMakeLists.txt looks
       # at IDF_PATH first for exactly this reason.
       - uses: espressif/esp-idf-ci-action@v1
         with:
-          esp_idf_version: v5.5.2
+          esp_idf_version: ${{ steps.idf-version.outputs.version }}
           target: esp32s3
-          command: tests/host/run.sh
+          # Deriving the version only stops the workflow from naming a
+          # different one; it does not prove the container activated it. So
+          # assert the tag actually checked out at $IDF_PATH before running
+          # anything, the same way scripts/bootstrap-idf.sh verifies its own
+          # install. Tolerant of a missing/extra "v" prefix; a dirty or
+          # off-tag checkout (describe --exact-match returns nothing) is a
+          # real mismatch, not a formatting difference, and still fails.
+          command: |
+            set -eu
+            expected="${{ steps.idf-version.outputs.version }}"
+            actual="$(git -C "$IDF_PATH" describe --tags --exact-match 2>/dev/null || true)"
+            if [ "${actual#v}" != "${expected#v}" ]; then
+              echo "error: IDF_PATH ($IDF_PATH) is ${actual:-not an exact tag}, expected $expected" >&2
+              exit 1
+            fi
+            tests/host/run.sh
 
   component-smoke:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Derive ESP-IDF version
+        id: idf-version
+        shell: bash
+        run: |
+          version="$(cat .idf-version)"
+          lines="$(wc -l < .idf-version | tr -d ' ')"
+          if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "$lines" != "1" ]]; then
+            echo "error: .idf-version must contain exactly one vMAJOR.MINOR.PATCH line" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: espressif/esp-idf-ci-action@v1
         with:
-          esp_idf_version: v5.5.2
+          esp_idf_version: ${{ steps.idf-version.outputs.version }}
           target: esp32s3
           path: examples/component-smoke
+          command: |
+            set -eu
+            expected="${{ steps.idf-version.outputs.version }}"
+            actual="$(git -C "$IDF_PATH" describe --tags --exact-match 2>/dev/null || true)"
+            if [ "${actual#v}" != "${expected#v}" ]; then
+              echo "error: IDF_PATH ($IDF_PATH) is ${actual:-not an exact tag}, expected $expected" >&2
+              exit 1
+            fi
+            idf.py build

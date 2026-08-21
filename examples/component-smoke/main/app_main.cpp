@@ -9,6 +9,8 @@
 #include <molt/ota_layout.hpp>
 #include <molt/ota_http.hpp>
 #include <molt/ota_source.hpp>
+#include <molt/ota_confirm.hpp>
+#include <molt/ota_pull.hpp>
 
 #include <cstdint>
 
@@ -52,4 +54,11 @@ extern "C" void app_main(void) {
   });
   const ota::ReleaseInfo release = ota::check_http_manifest("");
   (void)release.update_available;
+
+  (void)ota::pull_result_message(ota::PullResult::Armed);
+  (void)ota::confirm_pending();
+  ota::set_confirm_prompt_handler(
+      [](bool, const std::string&, const std::string&) {});
+  const ota::ReleaseInfo from_github = ota::check_github_release("", ".bin");
+  (void)from_github.ok;
 }

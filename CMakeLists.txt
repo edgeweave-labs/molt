@@ -10,6 +10,9 @@ idf_component_register(
         "src/ota_layout.cpp"
         "src/ota_http.cpp"
         "src/ota_source_manifest.cpp"
+        "src/ota_pull.cpp"
+        "src/ota_confirm.cpp"
+        "src/ota_source_github.cpp"
     INCLUDE_DIRS
         "include"
     REQUIRES

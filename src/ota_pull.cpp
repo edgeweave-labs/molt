@@ -72,7 +72,12 @@ int open_following_redirects(esp_http_client_handle_t client,
           esp_http_client_get_url(client, next, sizeof(next)) == ESP_OK;
       // Unreadable counts as "somewhere else". Guessing in the other direction
       // is what this whole branch exists to avoid.
-      if (!readable || !same_authority(original_url, next)) {
+      if (!readable) {
+        esp_http_client_delete_header(client, "Authorization");
+        credentials_attached = false;
+        ESP_LOGI(kTag, "could not read the redirect target; dropped the "
+                       "Authorization header");
+      } else if (!same_authority(original_url, next)) {
         esp_http_client_delete_header(client, "Authorization");
         credentials_attached = false;
         ESP_LOGI(kTag, "redirect leaves the firmware host; dropped the "

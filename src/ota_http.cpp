@@ -7,6 +7,30 @@ namespace {
 RequestHeadersHook g_headers_hook = nullptr;
 #endif
 
+// `authority` with a trailing ":<port>" removed when that port is the
+// default for `authority`'s own scheme (443 for https, 80 for http).
+// "https://host:8443" and "http://host:443" are untouched -- 8443 isn't
+// https's default, and 443 isn't http's. The result is a subview of
+// `authority`, so it stays valid exactly as long as `authority` does.
+std::string_view strip_default_port(std::string_view authority) {
+  const std::size_t scheme_end = authority.find("://");
+  if (scheme_end == std::string_view::npos) return authority;
+  const std::string_view scheme = authority.substr(0, scheme_end);
+  const std::size_t host_start = scheme_end + 3;
+  const std::size_t colon = authority.rfind(':');
+  if (colon == std::string_view::npos || colon < host_start) return authority;
+  const std::string_view port = authority.substr(colon + 1);
+  std::string_view default_port;
+  if (scheme == "https") {
+    default_port = "443";
+  } else if (scheme == "http") {
+    default_port = "80";
+  } else {
+    return authority;
+  }
+  return port == default_port ? authority.substr(0, colon) : authority;
+}
+
 }  // namespace
 
 #ifndef MOLT_HOST_BUILD
@@ -34,8 +58,8 @@ std::string_view url_authority(std::string_view url) {
 }
 
 bool same_authority(std::string_view a, std::string_view b) {
-  const std::string_view left = url_authority(a);
-  const std::string_view right = url_authority(b);
+  const std::string_view left = strip_default_port(url_authority(a));
+  const std::string_view right = strip_default_port(url_authority(b));
   if (left.empty() || right.empty()) return false;
   return left == right;
 }

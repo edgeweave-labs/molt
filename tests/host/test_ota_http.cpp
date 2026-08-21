@@ -30,11 +30,35 @@ HOST_TEST(ota_http_same_authority_distinguishes_the_hops_that_matter) {
   EXPECT_TRUE(!ota::same_authority("https://h.example/a", "http://h.example/a"));
   // A subdomain is not the same host.
   EXPECT_TRUE(!ota::same_authority("https://h.example/a", "https://x.h.example/a"));
-  // An explicit port is treated as different from the implicit one. That is
-  // conservative rather than correct -- 443 and no port are the same endpoint
-  // -- and conservative here means dropping a header that did not need
-  // dropping, which costs a 401 at worst. The other direction leaks a token.
-  EXPECT_TRUE(!ota::same_authority("https://h.example/a", "https://h.example:443/a"));
   // Two unparseable strings must not compare equal by both being empty.
   EXPECT_TRUE(!ota::same_authority("nonsense", "nonsense"));
+  // A trailing dot on the host is a different literal host.
+  EXPECT_TRUE(!ota::same_authority("https://h.example/a", "https://h.example./a"));
+  // Userinfo makes it a different authority.
+  EXPECT_TRUE(!ota::same_authority("https://h.example/a", "https://u@h.example/a"));
+  // Case differs.
+  EXPECT_TRUE(!ota::same_authority("https://h.example/a", "https://H.example/a"));
+}
+
+// esp_http_client_get_url always formats the URL with an explicit port
+// (snprintf("%s://%s:%d%s", ...)), so a caller's port-less original_url would
+// never match a same-host redirect without normalising the default port
+// away. ":443" and no port over https are the same endpoint by definition,
+// so treating them as equal is correct, not permissive -- unlike a genuinely
+// different authority, there's no ambiguity to be conservative about.
+HOST_TEST(ota_http_same_authority_normalises_the_default_port) {
+  // The bug being fixed: a same-host https redirect must not lose the
+  // credential just because get_url spells out ":443".
+  EXPECT_TRUE(ota::same_authority("https://h/a", "https://h:443/b"));
+  EXPECT_TRUE(ota::same_authority("http://h/a", "http://h:80/b"));
+  // 443 is not http's default, and 80 is not https's: no cross-scheme
+  // normalisation.
+  EXPECT_TRUE(!ota::same_authority("http://h/a", "http://h:443/b"));
+  EXPECT_TRUE(!ota::same_authority("https://h/a", "https://h:80/b"));
+  // A real non-default port is still a real difference...
+  EXPECT_TRUE(!ota::same_authority("https://h:8443/a", "https://h/b"));
+  // ...but matches itself.
+  EXPECT_TRUE(ota::same_authority("https://h:8443/a", "https://h:8443/b"));
+  // Scheme still matters even when the host is identical.
+  EXPECT_TRUE(!ota::same_authority("http://h/a", "https://h/b"));
 }

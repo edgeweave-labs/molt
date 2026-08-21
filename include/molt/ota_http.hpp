@@ -39,10 +39,23 @@ std::string_view url_authority(std::string_view url);
 // are never "the same": an empty authority means we could not tell, and
 // answering true there would hand a token to whatever we failed to parse.
 //
-// An explicit :443 is treated as different from an implicit one. That is
-// conservative rather than strictly correct, and it is the right direction:
-// the cost is a header dropped when it need not have been, which is a 401. The
-// other direction is a leaked credential.
+// A default port is normalised away per scheme (":443" for https, ":80" for
+// http) before comparing: "host" and "host:443" over https are the same
+// endpoint by definition, not an ambiguous case, so treating them as equal
+// costs nothing. This isn't optional -- esp_http_client_get_url always
+// formats the URL with an explicit port, so without this normalisation every
+// redirect, including one that stays on the original host, would compare
+// unequal to the caller's port-less original_url and drop the credential on
+// the very first hop. Any other port, or the same port under the wrong
+// scheme (":443" under http, ":80" under https), stays different.
+//
+// Everything else about this comparison is still deliberately strict: case
+// on scheme or host, a trailing dot on the host, and a userinfo component all
+// make an authority different, because those really are ambiguous rather
+// than definitionally equal. A scheme downgrade is still a different
+// authority. The remaining strictness is the right direction: the cost of an
+// unnecessary drop is a header dropped when it need not have been, which is a
+// 401, and the other direction is a leaked credential.
 bool same_authority(std::string_view a, std::string_view b);
 
 }  // namespace ota

@@ -7,20 +7,29 @@ namespace {
 RequestHeadersHook g_headers_hook = nullptr;
 #endif
 
+// `host_start` moved past a userinfo component, if `authority` has one:
+// "user:pass@host" ends its userinfo at '@', and any colon at or before it
+// (e.g. a password) is not a port separator nor part of a host. There is at
+// most one '@' in an authority, so rfind and find agree here. Shared by
+// port_colon (to find the real port colon) and has_host (to find where a
+// bracketed IPv6 literal would begin), so the two agree on where userinfo
+// ends without maintaining that agreement by hand.
+std::size_t skip_userinfo(std::string_view authority, std::size_t host_start) {
+  const std::size_t at = authority.rfind('@');
+  if (at != std::string_view::npos && at >= host_start) {
+    return at + 1;
+  }
+  return host_start;
+}
+
 // Position of the ':' that starts a port in `authority`, given where its
 // host begins, or npos when there is none. Two things ahead of the port can
 // themselves contain a colon that is not it, so both are skipped first: a
-// userinfo component ("user:pass@host" -- the password's colon), and a
-// bracketed IPv6 literal ("[::1]" -- every colon inside the brackets). What
-// remains has at most one colon, the port separator.
+// userinfo component, and a bracketed IPv6 literal ("[::1]" -- every colon
+// inside the brackets). What remains has at most one colon, the port
+// separator.
 std::size_t port_colon(std::string_view authority, std::size_t host_start) {
-  // A userinfo component ends at '@'; any colon at or before it (e.g. a
-  // password) is not a port separator. There is at most one '@' in an
-  // authority, so rfind and find agree here.
-  const std::size_t at = authority.rfind('@');
-  if (at != std::string_view::npos && at >= host_start) {
-    host_start = at + 1;
-  }
+  host_start = skip_userinfo(authority, host_start);
   // A bracketed IPv6 literal's colons are part of the address, not a port
   // separator -- skip past the closing ']'.
   if (host_start < authority.size() && authority[host_start] == '[') {
@@ -41,10 +50,22 @@ std::size_t port_colon(std::string_view authority, std::size_t host_start) {
 // already rejects, and there must be exactly one definition of that shape,
 // not two that can drift apart. Checking for *any* character after "://"
 // isn't that definition: "scheme://:8443" has characters there and no host.
+//
+// A bracketed literal is a second way "characters are there and no host"
+// can happen: "[]" is a pair of brackets around nothing, not an address --
+// with or without userinfo in front of it, and whether or not a port
+// follows. That is checked explicitly, because the general non-empty check
+// below can't tell "[]" apart from a real literal; both are non-empty spans
+// once a port (if any) is excluded.
 bool has_host(std::string_view authority) {
   const std::size_t scheme_end = authority.find("://");
   if (scheme_end == std::string_view::npos) return false;
   const std::size_t host_start = scheme_end + 3;
+  const std::size_t bracket_start = skip_userinfo(authority, host_start);
+  if (bracket_start + 1 < authority.size() &&
+      authority[bracket_start] == '[' && authority[bracket_start + 1] == ']') {
+    return false;
+  }
   const std::size_t colon = port_colon(authority, host_start);
   const std::size_t host_end =
       colon == std::string_view::npos ? authority.size() : colon;

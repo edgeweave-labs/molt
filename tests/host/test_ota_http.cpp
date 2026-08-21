@@ -152,3 +152,22 @@ HOST_TEST(ota_http_same_authority_handles_userinfo_with_password) {
   // wrong substring.
   EXPECT_TRUE(ota::same_authority("https://u:p@h:443/a", "https://u:p@h/b"));
 }
+
+// has_host accepted "[]" -- an empty pair of IPv6 brackets -- as a host,
+// because its non-empty check only ever asked whether *some* character sat
+// between "://" and the port, not whether the bracketed literal itself had
+// anything inside it. That let strip_default_port turn two differently
+// malformed, unparseable authorities into the identical string "https://[]",
+// so same_authority answered "same" -- exactly the "we couldn't parse it, so
+// hand over the credential" failure the empty-authority guard above exists
+// to prevent. If has_host regresses to accepting empty brackets again, both
+// of these go back to comparing equal.
+HOST_TEST(ota_http_same_authority_rejects_empty_ipv6_brackets) {
+  // The default port strips off one side but not the other unless both are
+  // first recognised as hostless -- if it strips, "https://[]:443" and
+  // "https://[]" become byte-identical and this wrongly reports "same".
+  EXPECT_TRUE(!ota::same_authority("https://[]:443/a", "https://[]/b"));
+  // Pinned separately: the bug only surfaced when both sides were
+  // identically malformed, with no port on either side to strip.
+  EXPECT_TRUE(!ota::same_authority("https://[]/a", "https://[]/b"));
+}

@@ -7,6 +7,20 @@ namespace {
 RequestHeadersHook g_headers_hook = nullptr;
 #endif
 
+// True when `authority` (a "scheme://..." span, as produced by
+// url_authority or by strip_default_port applied to one) has at least one
+// character of host after the "://". This is url_authority's own rejection
+// of a hostless authority, factored out so same_authority can apply it again
+// after strip_default_port -- stripping a ":<port>" can turn "scheme://:port"
+// into the same hostless "scheme://" shape url_authority already rejects,
+// and there must be exactly one definition of that shape, not two that can
+// drift apart.
+bool has_host(std::string_view authority) {
+  const std::size_t scheme_end = authority.find("://");
+  if (scheme_end == std::string_view::npos) return false;
+  return authority.size() > scheme_end + 3;
+}
+
 // `authority` with a trailing ":<port>" removed when that port is the
 // default for `authority`'s own scheme (443 for https, 80 for http).
 // "https://host:8443" and "http://host:443" are untouched -- 8443 isn't
@@ -54,13 +68,16 @@ std::string_view url_authority(std::string_view url) {
   const std::string_view authority =
       end == std::string_view::npos ? url : url.substr(0, end);
   // "https://" with nothing after it is not an authority.
-  return authority.size() > host_start ? authority : std::string_view{};
+  return has_host(authority) ? authority : std::string_view{};
 }
 
 bool same_authority(std::string_view a, std::string_view b) {
   const std::string_view left = strip_default_port(url_authority(a));
   const std::string_view right = strip_default_port(url_authority(b));
-  if (left.empty() || right.empty()) return false;
+  // Re-check for a host after stripping: stripping the port is the only
+  // thing that can turn a parsed authority hostless, e.g. "https://:443"
+  // stripping down to "https://".
+  if (!has_host(left) || !has_host(right)) return false;
   return left == right;
 }
 

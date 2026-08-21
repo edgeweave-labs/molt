@@ -62,3 +62,18 @@ HOST_TEST(ota_http_same_authority_normalises_the_default_port) {
   // Scheme still matters even when the host is identical.
   EXPECT_TRUE(!ota::same_authority("http://h/a", "https://h/b"));
 }
+
+// Stripping a default port must not be able to manufacture the hostless
+// authority url_authority itself rejects. "https://:443" passes
+// url_authority's own guard (there are characters after "://"), but once
+// strip_default_port removes ":443" what's left is "https://" -- exactly the
+// hostless shape the guard exists to reject -- so same_authority must
+// re-check for a host after stripping, not only before.
+HOST_TEST(ota_http_same_authority_rejects_a_host_stripped_hostless) {
+  EXPECT_TRUE(!ota::same_authority("https://:443/a", "https://:443/b"));
+  EXPECT_TRUE(!ota::same_authority("http://:80/a", "http://:80/b"));
+  EXPECT_TRUE(!ota::same_authority("https://:443/a", "https://h/b"));
+  // The fix this normalisation exists for must still hold: a real host with
+  // an explicit default port still matches the same host without one.
+  EXPECT_TRUE(ota::same_authority("https://h/a", "https://h:443/b"));
+}

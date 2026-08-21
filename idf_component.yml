@@ -1,0 +1,9 @@
+version: "0.1.0"
+description: Firmware update machinery for ESP32 devices
+url: https://github.com/edgeweave-labs/molt
+license: Apache-2.0
+targets:
+  - esp32s3
+dependencies:
+  idf:
+    version: ">=5.5.2"

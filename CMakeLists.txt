@@ -1,0 +1,11 @@
+idf_component_register(
+    SRCS
+        "src/ota_version.cpp"
+        "src/ota_image.cpp"
+        "src/ota_prefix.cpp"
+        "src/ota_quiesce.cpp"
+    INCLUDE_DIRS
+        "include"
+    PRIV_REQUIRES
+        esp_partition
+)

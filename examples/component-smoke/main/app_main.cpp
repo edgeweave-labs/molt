@@ -1,0 +1,38 @@
+// Compile and link check for Molt's public headers. Not a test of behaviour:
+// nothing here runs on hardware, and it deliberately touches every unit,
+// including the ones a real consumer would leave unlinked.
+#include <molt/ota_image.hpp>
+#include <molt/ota_prefix.hpp>
+#include <molt/ota_progress.hpp>
+#include <molt/ota_session.hpp>
+
+#include <cstdint>
+
+namespace {
+
+void on_progress(const ota::Progress& progress) {
+  // Reading every field, so an accidental change to one is a compile error
+  // here rather than a surprise in a consumer.
+  (void)progress.phase;
+  (void)progress.percent;
+  (void)progress.version;
+  (void)progress.message;
+}
+
+}  // namespace
+
+extern "C" void app_main(void) {
+  ota::set_progress_handler(on_progress);
+
+  ota::PrefixInspector inspector("molt_component_smoke");
+  (void)inspector.ready();
+  (void)inspector.verdict();
+
+  const uint8_t byte = 0xE9;
+  const ota::ImageInfo info =
+      ota::inspect_image_prefix(&byte, sizeof(byte), "molt_component_smoke");
+  (void)ota::image_verdict_message(info.verdict);
+
+  ota::Session session(0);
+  (void)session.written();
+}

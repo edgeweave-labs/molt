@@ -1,0 +1,208 @@
+#include "molt/ota_session.hpp"
+
+#include "molt/ota_quiesce.hpp"
+
+#include <esp_app_desc.h>
+#include <esp_log.h>
+#include <esp_partition.h>
+
+namespace ota {
+namespace {
+
+constexpr char kTag[] = "ota";
+
+}  // namespace
+
+// The expected project name is the running image's own: an image is for this
+// device when it is a build of the same firmware. Nothing to configure, and
+// no way for a configured value to be wrong. esp_app_get_description() cannot
+// return null for a running image, but the fallback is spelled out anyway
+// because "" would accept nothing rather than everything, which is the safe
+// direction if that ever stops being true.
+Session::Session(std::size_t total_bytes)
+    : prefix_(esp_app_get_description() != nullptr
+                  ? esp_app_get_description()->project_name
+                  : ""),
+      total_(total_bytes) {}
+
+Session::~Session() { abort(); }
+
+void Session::publish(Phase phase) {
+  Progress progress;
+  progress.phase = phase;
+  if (total_ > 0) {
+    const std::size_t percent = written_ * 100 / total_;
+    progress.percent = static_cast<int>(percent > 100 ? 100 : percent);
+  }
+  // Only meaningful once the prefix has been judged; before that it is the
+  // empty string the struct already defaults to. Valid for this call only —
+  // see publish_progress's LIFETIME note.
+  if (prefix_.ready()) progress.version = prefix_.info().version.c_str();
+  publish_progress(progress);
+}
+
+esp_err_t Session::open_slot() {
+  partition_ = esp_ota_get_next_update_partition(nullptr);
+  if (partition_ == nullptr) {
+    ESP_LOGE(kTag, "no OTA slot available to write into");
+    return ESP_ERR_NOT_FOUND;
+  }
+  // Refuse before erasing, not after. esp_ota_write bounds-checks against the
+  // partition, so an oversized image cannot overrun the slot -- but it fails
+  // only after up to a whole slot has been erased, with an
+  // ESP_ERR_INVALID_SIZE that names neither number. When the feeder supplied a
+  // Content-Length there is no reason to pay that. When it did not, total_ is
+  // 0 and the size is genuinely unknowable here, so esp_ota_write's own check
+  // is the honest backstop.
+  if (total_ > 0 && total_ > partition_->size) {
+    ESP_LOGE(kTag, "image is %u bytes; slot %s holds %u",
+             static_cast<unsigned>(total_), partition_->label,
+             static_cast<unsigned>(partition_->size));
+    return ESP_ERR_INVALID_SIZE;
+  }
+
+  // Before the first erase, and on this task, so a module can put its
+  // hardware somewhere safe before the write begins — see ota_quiesce.hpp for
+  // what a hook is and when it runs. This exists because the board Molt was
+  // extracted from ran into a concrete failure: a push sent during playback
+  // left an amplifier enabled with an undriven input after the update failed,
+  // producing loud noise. Molt does not know what hardware a consumer has;
+  // the hook list is how a consumer tells it what "safe" means for their
+  // board.
+  //
+  // Here rather than in the HTTP handler: every path that writes firmware
+  // goes through open_slot(), so putting it at the point of the erase means a
+  // future feeder cannot forget to call it.
+  run_quiesce_hooks();
+
+  // OTA_SIZE_UNKNOWN erases the whole partition, which is the only correct
+  // choice when the feeder had no Content-Length to pass on.
+  const std::size_t erase_size =
+      total_ > 0 ? total_ : static_cast<std::size_t>(OTA_SIZE_UNKNOWN);
+  const esp_err_t result = esp_ota_begin(partition_, erase_size, &handle_);
+  if (result != ESP_OK) {
+    ESP_LOGE(kTag, "esp_ota_begin failed: %s", esp_err_to_name(result));
+    return result;
+  }
+  open_ = true;
+  ESP_LOGI(kTag, "writing %s image into slot %s (%u bytes expected)",
+           prefix_.info().version.c_str(), partition_->label,
+           static_cast<unsigned>(total_));
+  return ESP_OK;
+}
+
+esp_err_t Session::write_to_flash(const uint8_t* data, std::size_t length) {
+  if (length == 0) return ESP_OK;
+  const esp_err_t result = esp_ota_write(handle_, data, length);
+  if (result != ESP_OK) {
+    ESP_LOGE(kTag, "esp_ota_write failed at %u bytes: %s",
+             static_cast<unsigned>(written_), esp_err_to_name(result));
+    return result;
+  }
+  written_ += length;
+  return ESP_OK;
+}
+
+esp_err_t Session::write(const uint8_t* data, std::size_t length) {
+  if (finished_) return ESP_ERR_INVALID_STATE;
+  if (data == nullptr || length == 0) return ESP_OK;
+
+  if (!prefix_.ready()) {
+    prefix_.feed(data, length);
+    if (!prefix_.ready()) {
+      // Still short of a verdict. Nothing has been erased, and the bytes are
+      // held in the inspector rather than dropped.
+      return ESP_OK;
+    }
+    if (prefix_.verdict() != ImageVerdict::Ok) {
+      ESP_LOGE(kTag, "rejecting upload: %s (project=%s version=%s)",
+               image_verdict_message(prefix_.verdict()),
+               prefix_.info().project_name.c_str(),
+               prefix_.info().version.c_str());
+      return ESP_ERR_INVALID_VERSION;
+    }
+
+    const esp_err_t opened = open_slot();
+    if (opened != ESP_OK) return opened;
+
+    // The inspected bytes are image bytes too. Write the held-back prefix
+    // first, then only the part of this chunk that was not absorbed into it -
+    // writing the whole chunk here would duplicate the overlap and corrupt
+    // an image that would then pass every later check.
+    const esp_err_t prefix_written =
+        write_to_flash(prefix_.buffer(), kImagePrefixBytes);
+    if (prefix_written != ESP_OK) return prefix_written;
+
+    const std::size_t consumed = prefix_.consumed_from_last_chunk();
+    data += consumed;
+    length -= consumed;
+  }
+
+  if (!open_) return ESP_ERR_INVALID_STATE;
+  const esp_err_t result = write_to_flash(data, length);
+  if (result != ESP_OK) return result;
+
+  if (total_ > 0) {
+    const int percent = static_cast<int>(written_ * 100 / total_);
+    if (percent != published_percent_) {
+      published_percent_ = percent;
+      publish(Phase::Receiving);
+    }
+  } else if (published_percent_ < 0) {
+    // Unknown size: one publish so a consumer's handler has something to show
+    // for Receiving, then nothing further to say until the phase changes.
+    published_percent_ = 0;
+    publish(Phase::Receiving);
+  }
+  return ESP_OK;
+}
+
+esp_err_t Session::finish() {
+  if (finished_) return ESP_ERR_INVALID_STATE;
+  if (!open_) {
+    // The upload ended before the image could even be judged.
+    ESP_LOGE(kTag, "upload ended after %u bytes, before a full header",
+             static_cast<unsigned>(prefix_.buffered()));
+    return ESP_ERR_INVALID_SIZE;
+  }
+
+  publish(Phase::Writing);
+  finished_ = true;
+  open_ = false;
+
+  esp_err_t result = esp_ota_end(handle_);
+  handle_ = 0;
+  if (result != ESP_OK) {
+    // ESP_ERR_OTA_VALIDATE_FAILED here means the image's own hash did not
+    // check out - a truncated or corrupted transfer that the header could not
+    // have caught.
+    ESP_LOGE(kTag, "esp_ota_end rejected the image: %s",
+             esp_err_to_name(result));
+    return result;
+  }
+
+  result = esp_ota_set_boot_partition(partition_);
+  if (result != ESP_OK) {
+    ESP_LOGE(kTag, "esp_ota_set_boot_partition failed: %s",
+             esp_err_to_name(result));
+    return result;
+  }
+  ESP_LOGW(kTag, "slot %s armed with %u bytes; reboot to verify",
+           partition_->label, static_cast<unsigned>(written_));
+  publish(Phase::Armed);
+  return ESP_OK;
+}
+
+void Session::abort() {
+  if (!open_) return;
+  open_ = false;
+  ESP_LOGW(kTag, "update aborted after %u bytes",
+           static_cast<unsigned>(written_));
+  // esp_ota_abort releases the handle without arming the slot. The partition
+  // is left partially erased, which is harmless: it is not the running slot,
+  // and the next update erases it again before writing.
+  (void)esp_ota_abort(handle_);
+  handle_ = 0;
+}
+
+}  // namespace ota

@@ -4,8 +4,12 @@ idf_component_register(
         "src/ota_image.cpp"
         "src/ota_prefix.cpp"
         "src/ota_quiesce.cpp"
+        "src/ota_progress.cpp"
+        "src/ota_session.cpp"
     INCLUDE_DIRS
         "include"
+    REQUIRES
+        app_update
     PRIV_REQUIRES
         esp_partition
 )

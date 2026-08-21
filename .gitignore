@@ -4,3 +4,6 @@ managed_components/
 sdkconfig
 sdkconfig.old
 .cache/
+examples/*/build/
+examples/*/sdkconfig
+examples/*/sdkconfig.old

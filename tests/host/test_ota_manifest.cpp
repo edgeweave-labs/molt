@@ -44,6 +44,18 @@ HOST_TEST(ota_manifest_refuses_to_compare_against_an_unparseable_version) {
   EXPECT_EQ(info.version, std::string("0.2.0"));
 }
 
+// check_http_manifest() caps how much of the response body it reads into its
+// fixed buffer (see kMaxManifestBytes in src/ota_source_manifest.cpp); that
+// truncation itself happens over a real esp_http_client stream and is not
+// host-testable. Its consequence is, though: parse_manifest() fed a body cut
+// off mid-object -- exactly what a truncated read hands it -- must fail to
+// parse rather than partially accept it.
+HOST_TEST(ota_manifest_rejects_a_body_truncated_mid_object) {
+  ota::ReleaseInfo info;
+  EXPECT_TRUE(!ota::parse_manifest(
+      R"({"version":"0.2.0","url":"https://h.example/firm)", "0.1.0", info));
+}
+
 HOST_TEST(ota_manifest_rejects_bodies_it_cannot_act_on) {
   ota::ReleaseInfo info;
 

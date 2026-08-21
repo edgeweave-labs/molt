@@ -154,9 +154,31 @@ PullResult pull_from_url(const std::string& url) {
   if (finished != ESP_OK) {
     ESP_LOGE(kTag, "downloaded image failed finalisation: %s",
              esp_err_to_name(finished));
-    report_failure(finished == ESP_ERR_INVALID_SIZE
-                       ? "Download ended before a complete header"
-                       : "Image failed its own integrity check");
+    // Session::finish() can fail for reasons that have nothing to do with
+    // the image's own integrity: esp_ota_set_boot_partition() (called after
+    // esp_ota_end() already accepted the image) fails for otadata reasons,
+    // and under CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK it erases the slot and
+    // answers ESP_ERR_OTA_SMALL_SEC_VER when the image's secure_version is
+    // lower than what is stored in efuse (see app_update/esp_ota_ops.c).
+    // Naming what actually happened matters here: a serial console may be
+    // the only diagnostic surface a consumer has.
+    const char* reason;
+    switch (finished) {
+      case ESP_ERR_INVALID_SIZE:
+        reason = "Download ended before a complete header";
+        break;
+      case ESP_ERR_OTA_VALIDATE_FAILED:
+        reason = "Image failed its own integrity check";
+        break;
+      case ESP_ERR_OTA_SMALL_SEC_VER:
+        reason = "Image rejected: security version is lower than the "
+                 "device already ran (anti-rollback)";
+        break;
+      default:
+        reason = "Image was valid but could not be set as bootable";
+        break;
+    }
+    report_failure(reason);
     return PullResult::ImageRejected;
   }
   return PullResult::Armed;

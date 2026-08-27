@@ -26,7 +26,19 @@ constexpr char kTag[] = "ota";
 // reading it into a fixed buffer means a hostile or broken host cannot make
 // this allocate without bound.
 constexpr std::size_t kMaxManifestBytes = 1024;
-constexpr int kTimeoutMs = 8000;
+// 15s, matching ota_pull and ota_source_github.
+//
+// It was 8s, on the reasoning that a manifest is four short strings. That
+// measures the wrong thing: the body is tiny but the TLS handshake in front of
+// it is identical to the download's, and the handshake is what takes the time.
+// Against a host reached through a relay -- a Tailscale Funnel, in the case
+// that found this -- that handshake measured 5s to 9s, so the shortest of
+// molt's three timeouts was sitting on top of the distribution and failing
+// roughly half the time with "Could not reach the firmware host".
+//
+// A check that has to be retried is worse than a check that waits: the user
+// reads the first answer.
+constexpr int kTimeoutMs = 15'000;
 #endif
 
 const char* string_field(const cJSON* object, const char* name) {

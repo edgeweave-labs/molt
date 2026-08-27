@@ -2,8 +2,11 @@ version: "0.1.0"
 description: Firmware update machinery for ESP32 devices
 url: https://github.com/edgeweave-labs/molt
 license: Apache-2.0
-targets:
-  - esp32s3
+# No targets key: nothing here is chip-specific. The only place a part number
+# appeared was the image validator's expected chip id, and that now comes from
+# the build's own CONFIG_IDF_FIRMWARE_CHIP_ID. Listing targets would mean
+# revisiting this file for every new board, which is exactly the coupling the
+# chip id change removed.
 dependencies:
   idf:
     version: ">=5.5.2"

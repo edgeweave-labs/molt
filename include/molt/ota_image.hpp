@@ -1,5 +1,14 @@
 #pragma once
 
+// sdkconfig.h only exists inside an ESP-IDF build. The host tests compile these
+// same headers with no IDF around them, so the include has to be optional --
+// and the fallback below is what they then use.
+#if defined(__has_include)
+#  if __has_include("sdkconfig.h")
+#    include "sdkconfig.h"   // CONFIG_IDF_FIRMWARE_CHIP_ID
+#  endif
+#endif
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -44,11 +53,29 @@ struct ImageInfo {
 // descriptor magic 0xABCD5432 at 32, version at 48, project name at 80.
 inline constexpr std::size_t kImagePrefixBytes = 112;
 
-// ESP_CHIP_ID_ESP32S3. Molt defaults to it because both of its current
-// consumers are ESP32-S3 boards, and exposes it because a library that reports
-// every other part's image as WrongChip with no way to say otherwise is a trap
-// rather than a default.
+// Named chip ids, for a caller that needs to name one explicitly.
 inline constexpr uint16_t kChipIdEsp32S3 = 0x0009;
+inline constexpr uint16_t kChipIdEsp32C6 = 0x000D;
+
+// The part this firmware was built for.
+//
+// The default used to be kChipIdEsp32S3, from when both consumers were S3
+// boards. That is the wrong default the moment a third board exists: a C6
+// build would reject every correct C6 image as WrongChip, and the only clue
+// would be a verdict that reads like a corrupt download.
+//
+// CONFIG_IDF_FIRMWARE_CHIP_ID is what the build system already stamps into the
+// image header it produces, so this compares an incoming image against the same
+// number the local build would have written -- "an image for this board", with
+// no per-board constant to keep in step.
+//
+// Still a parameter everywhere it is used: a device that deliberately accepts
+// another part's image (a jig, a multi-board updater) says so by passing one.
+#ifdef CONFIG_IDF_FIRMWARE_CHIP_ID
+inline constexpr uint16_t kChipIdThisBuild = CONFIG_IDF_FIRMWARE_CHIP_ID;
+#else
+inline constexpr uint16_t kChipIdThisBuild = kChipIdEsp32S3;
+#endif
 
 // Pure: no flash, no ESP APIs, so the whole decision is host-testable.
 //
@@ -69,7 +96,7 @@ inline constexpr uint16_t kChipIdEsp32S3 = 0x0009;
 // project as what is running".
 ImageInfo inspect_image_prefix(const uint8_t* data, std::size_t length,
                                const char* expected_project,
-                               uint16_t expected_chip_id = kChipIdEsp32S3);
+                               uint16_t expected_chip_id = kChipIdThisBuild);
 
 // ASCII and short: safe anywhere, a log line, an HTTP response, or a
 // display of unknown character coverage.

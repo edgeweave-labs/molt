@@ -23,7 +23,7 @@ class PrefixInspector {
   // Not defaulted: an inspector that silently accepted any project would put
   // the decision back where it cannot be seen.
   explicit PrefixInspector(const char* expected_project,
-                           uint16_t expected_chip_id = kChipIdEsp32S3)
+                           uint16_t expected_chip_id = kChipIdThisBuild)
       : expected_project_(expected_project),
         expected_chip_id_(expected_chip_id) {}
 

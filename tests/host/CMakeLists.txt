@@ -48,6 +48,9 @@ add_executable(host_tests
     test_ota_layout.cpp
     test_ota_http.cpp
     test_ota_manifest.cpp
+    test_ota_push.cpp
+    test_logring.cpp
+    ../../src/logring.c
     ../../src/ota_version.cpp
     ../../src/ota_image.cpp
     ../../src/ota_prefix.cpp
@@ -66,8 +69,9 @@ target_compile_definitions(host_tests PRIVATE MOLT_HOST_BUILD)
 set(MOLT_STRICT -Wall -Wextra -Werror)
 set_source_files_properties(
     test_main.cpp test_ota_pure.cpp test_ota_quiesce.cpp test_ota_layout.cpp
+    test_ota_push.cpp test_logring.cpp
     ../../src/ota_version.cpp ../../src/ota_image.cpp
-    ../../src/ota_prefix.cpp ../../src/ota_quiesce.cpp
+    ../../src/ota_prefix.cpp ../../src/ota_quiesce.cpp ../../src/logring.c
     PROPERTIES COMPILE_OPTIONS "${MOLT_STRICT}")
 
 # This task's four files join the strict list. ${CJSON_DIR}/cJSON.c does not:

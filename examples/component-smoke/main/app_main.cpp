@@ -11,6 +11,8 @@
 #include <molt/ota_source.hpp>
 #include <molt/ota_confirm.hpp>
 #include <molt/ota_pull.hpp>
+#include <molt/ota_push.hpp>
+#include <molt/remote_log.hpp>
 
 #include <cstdint>
 
@@ -54,6 +56,22 @@ extern "C" void app_main(void) {
   });
   const ota::ReleaseInfo release = ota::check_http_manifest("");
   (void)release.update_available;
+
+  ota::PushUpdate push;
+  (void)push.begin(0);
+  (void)push.write(&byte, sizeof(byte));
+  (void)push.finish();
+  push.abort();
+  (void)push.active();
+  (void)ota::PushUpdate::status().pending;
+  ota::PushUpdate::confirm();
+  ota::PushUpdate::report_boot();
+
+  (void)remote_log::install(8192);
+  molt_logline lines[4];
+  molt_logread result;
+  char text[256];
+  (void)remote_log::read(false, 0, 0, 4, text, sizeof(text), lines, 4, &result);
 
   (void)ota::pull_result_message(ota::PullResult::Armed);
   (void)ota::confirm_pending();

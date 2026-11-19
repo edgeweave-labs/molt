@@ -1,0 +1,77 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include <esp_err.h>
+
+#include "molt/ota_push_decision.hpp"
+#include "molt/ota_session.hpp"
+
+namespace ota {
+
+// The feeder for a device that is *pushed* an update by a remote party (a hub
+// sending the image in order, chunk by chunk) instead of pulling one itself.
+// A pull feeder (ota_pull.hpp) owns its own HTTP loop; a push feeder is driven
+// by whoever calls it, so this is a small object with begin / write / finish /
+// abort around Session.
+//
+// What it adds to Session: the refusals that can be decided before any byte
+// arrives (judge_push_begin: busy, no OTA slots, empty, bigger than the
+// smallest slot), one update at a time, and ownership of the Session so an
+// abandoned push cannot leave a half-open handle behind. Everything else --
+// judging the image header, erasing, writing, validating, switching the boot
+// partition -- is Session's. A consumer should not call esp_ota_* directly.
+//
+// Not thread-safe: one update at a time, owned by the task feeding it.
+class PushUpdate {
+ public:
+  PushUpdate() = default;
+  PushUpdate(const PushUpdate&) = delete;
+  PushUpdate& operator=(const PushUpdate&) = delete;
+
+  // `size` is the total image size the sender announced. Refusals map to
+  // ESP_ERR_INVALID_STATE (busy), ESP_ERR_NOT_SUPPORTED (cannot receive),
+  // ESP_ERR_INVALID_ARG (empty), ESP_ERR_INVALID_SIZE (too large).
+  esp_err_t begin(std::size_t size);
+
+  // Bytes in order. Session judges the image header from the first bytes,
+  // before erasing; a wrong file, chip or project fails here with
+  // ESP_ERR_INVALID_VERSION and nothing has been erased.
+  esp_err_t write(const uint8_t* data, std::size_t length);
+
+  // Finalises, validates and points the bootloader at the new slot; the caller
+  // reboots. The session is released whatever the result.
+  esp_err_t finish();
+
+  // Safe at any point, including when nothing is active.
+  void abort();
+
+  bool active() const { return session_ != nullptr; }
+
+  // Where the device is running from and whether that image is still waiting
+  // to be confirmed (ESP_OTA_IMG_PENDING_VERIFY).
+  struct Status {
+    std::string slot;  // "unknown" when it cannot be determined
+    bool pending = false;
+  };
+  static Status status();
+
+  // Confirms the running image if (and only if) it is pending, cancelling the
+  // bootloader's rollback. Call once the new image has proven itself -- for a
+  // pushed update, after it first reached the sender and was accepted.
+  // Harmless in the steady state.
+  static void confirm();
+
+  // Logs the slot layout and whether an earlier update was rejected. Call once
+  // at boot so a table that cannot update or roll back is visible before it
+  // matters.
+  static void report_boot();
+
+ private:
+  std::unique_ptr<Session> session_;
+};
+
+}  // namespace ota

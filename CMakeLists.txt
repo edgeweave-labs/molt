@@ -8,6 +8,9 @@ idf_component_register(
         "src/ota_session.cpp"
         "src/ota.cpp"
         "src/ota_layout.cpp"
+        "src/ota_push.cpp"
+        "src/logring.c"
+        "src/remote_log.cpp"
         "src/ota_http.cpp"
         "src/ota_source_manifest.cpp"
         "src/ota_pull.cpp"
@@ -22,4 +25,8 @@ idf_component_register(
         esp_partition
         esp-tls
         json
+        esp_hw_support
+        heap
+        log
+        freertos
 )

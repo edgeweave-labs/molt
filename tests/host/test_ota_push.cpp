@@ -3,7 +3,7 @@
 #include "test_support.hpp"
 
 namespace {
-// The partition table both edgeweave boards use: factory + two 2 MB OTA slots.
+// A common table: factory + two 2 MB OTA slots.
 const ota::SlotLayout kTwoSlots = ota::classify_slots(true, 2, 0x200000);
 }  // namespace
 

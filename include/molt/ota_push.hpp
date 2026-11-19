@@ -12,8 +12,8 @@
 
 namespace ota {
 
-// The feeder for a device that is *pushed* an update by a remote party (a hub
-// sending the image in order, chunk by chunk) instead of pulling one itself.
+// The feeder for a device that is *pushed* an update by a remote sender (one
+// that delivers the image in order, piece by piece) instead of pulling one itself.
 // A pull feeder (ota_pull.hpp) owns its own HTTP loop; a push feeder is driven
 // by whoever calls it, so this is a small object with begin / write / finish /
 // abort around Session.

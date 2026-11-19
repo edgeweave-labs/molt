@@ -11,7 +11,7 @@
  *   sequence number that starts at 1 and only ever grows. Text is cleaned
  *   before it is stored: ANSI colour sequences (ESC '[' ... final byte) are
  *   removed whole, CR and other control characters are dropped, non-ASCII
- *   bytes become '?' (so every line is valid CBOR/JSON text), empty lines are
+ *   bytes become '?' (so every line is plain ASCII text any encoding accepts), empty lines are
  *   not stored, and anything past MOLT_LOG_MAX_LINE in one line is cut.
  * Overflow: when space runs out the oldest *complete* line is dropped whole
  *   (its sequence number is never reused). A line that has not seen its '\n'
@@ -43,7 +43,6 @@ typedef struct {
     uint32_t lines;         /* complete lines stored */
     uint32_t first_seq;     /* sequence of the oldest complete line (== next_seq when none) */
     uint32_t next_seq;      /* sequence the next completed line gets (starts at 1) */
-    uint32_t lost_lines;    /* lines pushed out by overflow, ever (diagnostics) */
     uint32_t epoch;         /* identity of this buffer: differs on every boot, never 0 */
     uint8_t esc;            /* 0 plain, 1 just saw ESC, 2 inside a CSI sequence */
     uint8_t skipping;       /* this line is over the limit: discard up to '\n' */

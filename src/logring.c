@@ -51,7 +51,6 @@ static void drop_oldest(molt_logring *r)
     r->used -= i;
     --r->lines;
     ++r->first_seq;
-    ++r->lost_lines;
     if (r->lines == 0u) {
         r->first_seq = r->next_seq;
     }

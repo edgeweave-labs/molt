@@ -20,6 +20,10 @@ Molt has no all-or-nothing mode. A device uses the parts it wants:
   it does not link it.
 - **Request headers** — `ota::set_request_headers_hook`, for a bearer token or
   anything else the firmware host requires.
+- **Pushed updates** — `ota::PushUpdate`, for a device that is *sent* the
+  image by a remote sender instead of pulling it (see below).
+- **Remote log** — `remote_log::install` / `remote_log::read`, a RAM ring
+  buffer of what the device logged (see below).
 - **Update source** — `ota::check_http_manifest(url)` or
   `ota::check_github_release(owner_repo, asset_suffix)`. Both return the same
   `ota::ReleaseInfo`; a device calls whichever it configured, and does not link
@@ -67,6 +71,50 @@ startup and log it: it reports `ota_slot_count`, `has_factory`,
 `rollback_possible`, `can_receive_update`, and the smallest slot's size
 (the real ceiling on image size), so a table that cannot sustain updates or
 cannot roll back is visible before it matters rather than after.
+
+## Pushed updates
+
+`ota::PushUpdate` is the feeder for a device whose image arrives from a
+remote sender, in order, in pieces of the sender's choosing:
+
+```cpp
+static ota::PushUpdate push;
+push.begin(total_bytes);            // refusals decided before any byte arrives
+push.write(piece, piece_length);    // judged before the slot is erased
+push.finish();                      // validates, arms the new slot; you reboot
+push.abort();                       // safe at any point
+ota::PushUpdate::status();          // running slot name + "still pending confirmation?"
+ota::PushUpdate::confirm();         // once the new image has proven itself
+ota::PushUpdate::report_boot();     // log the layout at boot
+```
+
+`begin` refuses with `ESP_ERR_INVALID_STATE` (an update is already active),
+`ESP_ERR_NOT_SUPPORTED` (fewer than two OTA slots), `ESP_ERR_INVALID_ARG`
+(zero bytes) or `ESP_ERR_INVALID_SIZE` (larger than the smallest slot). The
+decision is the pure `ota::judge_push_begin`, covered by the host tests. A
+wrong file, chip or project is rejected by the first `write` with
+`ESP_ERR_INVALID_VERSION`, before anything is erased. The `factory` partition
+is never written. A consumer never needs to call `esp_ota_*` itself.
+
+`confirm()` marks the running image valid only while it is pending, so it is
+harmless to call on every healthy boot; call it where the device decides the
+new image has earned the right to stay.
+
+## Remote log
+
+`remote_log::install(ring_bytes)` hooks `esp_log_set_vprintf`: everything
+`ESP_LOG` prints is also copied into a ring buffer in internal RAM, and the
+serial output is unchanged. `remote_log::read` returns lines by sequence
+number so a reader can follow along without gaps or repeats, and reports how
+many lines it was too slow to catch (`dropped`) and whether the device
+rebooted since the last read (`reset`, via a per-boot `epoch`). Lines are
+cleaned before they are stored: colour escapes are removed, control characters
+dropped, non-ASCII bytes become `?`, and a line is cut at
+`MOLT_LOG_MAX_LINE`. The buffer is RAM only, so a deep sleep empties it.
+
+The ring itself is plain C (`molt/logring.h`, no ESP-IDF, no heap) and is
+tested on the host; `remote_log` is the thin ESP-IDF part that feeds it.
+Serialising the result for a transport is the consumer's job.
 
 ## Development
 

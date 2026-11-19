@@ -54,8 +54,17 @@ class PushUpdate {
   // Where the device is running from and whether that image is still waiting
   // to be confirmed (ESP_OTA_IMG_PENDING_VERIFY).
   struct Status {
-    std::string slot;  // "unknown" when it cannot be determined
+    std::string slot;   // "unknown" when it cannot be determined
     bool pending = false;
+    // The running image's own version string (esp_app_desc_t::version, what the
+    // build stamped into it). A consumer that reports its own release version
+    // next to it can tell "the image I think I flashed" from "the image that
+    // is actually running". Empty when it cannot be determined.
+    std::string image;
+    // Some other slot is recorded as a rejected image (ota::update_was_rejected):
+    // the bootloader rolled an update back at some point, and the marking stays
+    // until that slot is written again. Read once per boot, not per call.
+    bool rejected = false;
   };
   static Status status();
 
@@ -65,9 +74,11 @@ class PushUpdate {
   // Harmless in the steady state.
   static void confirm();
 
-  // Logs the slot layout and whether an earlier update was rejected. Call once
-  // at boot so a table that cannot update or roll back is visible before it
-  // matters.
+  // Logs the slot layout, one line saying which slot is running (with its
+  // image version and whether it is still pending confirmation), and whether an
+  // earlier update was rejected. Call once at boot so a table that cannot
+  // update or roll back is visible before it matters, and so a log alone shows
+  // whether an update took effect or was rolled back.
   static void report_boot();
 
  private:

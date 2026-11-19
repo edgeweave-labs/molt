@@ -83,9 +83,9 @@ push.begin(total_bytes);            // refusals decided before any byte arrives
 push.write(piece, piece_length);    // judged before the slot is erased
 push.finish();                      // validates, arms the new slot; you reboot
 push.abort();                       // safe at any point
-ota::PushUpdate::status();          // running slot name + "still pending confirmation?"
+ota::PushUpdate::status();          // running slot name, image version, "still pending confirmation?", "was an update rejected?"
 ota::PushUpdate::confirm();         // once the new image has proven itself
-ota::PushUpdate::report_boot();     // log the layout at boot
+ota::PushUpdate::report_boot();     // log the layout and the running slot/image at boot
 ```
 
 `begin` refuses with `ESP_ERR_INVALID_STATE` (an update is already active),

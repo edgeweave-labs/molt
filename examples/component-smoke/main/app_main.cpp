@@ -13,10 +13,15 @@
 #include <molt/ota_pull.hpp>
 #include <molt/ota_push.hpp>
 #include <molt/remote_log.hpp>
+#include <molt/reset_reason.hpp>
+
+#include <esp_attr.h>
 
 #include <cstdint>
 
 namespace {
+
+RTC_NOINIT_ATTR remote_log::PersistentStore<4096> g_persistent_log;
 
 void on_progress(const ota::Progress& progress) {
   // Reading every field, so an accidental change to one is a compile error
@@ -68,6 +73,9 @@ extern "C" void app_main(void) {
   ota::PushUpdate::report_boot();
 
   (void)remote_log::install(8192);
+  (void)remote_log::install_persistent(g_persistent_log);
+  (void)remote_log::boot_count();
+  (void)reset_reason::name();
   molt_logline lines[4];
   molt_logread result;
   char text[256];

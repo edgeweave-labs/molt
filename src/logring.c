@@ -5,6 +5,8 @@
 #define LOCK(r) do { if ((r)->lock != NULL) { (r)->lock((r)->lock_ctx); } } while (0)
 #define UNLOCK(r) do { if ((r)->unlock != NULL) { (r)->unlock((r)->lock_ctx); } } while (0)
 
+static void put_byte(molt_logring *r, uint8_t c);
+
 int molt_logring_init(molt_logring *r, uint8_t *buf, uint32_t cap, uint32_t epoch)
 {
     if (r == NULL || buf == NULL || cap < 4u * (MOLT_LOG_MAX_LINE + 1u)) {
@@ -16,6 +18,91 @@ int molt_logring_init(molt_logring *r, uint8_t *buf, uint32_t cap, uint32_t epoc
     r->first_seq = 1u;
     r->next_seq = 1u;
     r->epoch = epoch != 0u ? epoch : 1u;
+    return 0;
+}
+
+/* FNV-1a over the header's words (not its bytes: no padding to worry about). */
+static uint32_t persist_check(const molt_logring_persist *p)
+{
+    const uint32_t w[6] = {p->magic, p->cap, p->head, p->used, p->next_seq, p->boots};
+    uint32_t h = 2166136261u;
+    unsigned i, k;
+
+    for (i = 0; i < 6u; ++i) {
+        for (k = 0; k < 4u; ++k) {
+            h = (h ^ ((w[i] >> (8u * k)) & 0xffu)) * 16777619u;
+        }
+    }
+    return h;
+}
+
+static void persist_sync(molt_logring *r)
+{
+    molt_logring_persist *p = r->persist;
+
+    if (p == NULL) {
+        return;
+    }
+    p->magic = MOLT_LOG_PERSIST_MAGIC;
+    p->cap = r->cap;
+    p->head = r->head;
+    p->used = r->used;
+    p->next_seq = r->next_seq;
+    p->check = persist_check(p);        /* last: a refresh cut short fails the check instead of passing half-new */
+}
+
+/* The stored bytes must be text this ring could have written: printable ASCII, tab, and '\n' ending each line. */
+static int adopt(molt_logring *r, const molt_logring_persist *p)
+{
+    uint32_t i, lines = 0u, partial = 0u;
+
+    if (p->magic != MOLT_LOG_PERSIST_MAGIC || p->check != persist_check(p) || p->cap != r->cap || p->head >= r->cap ||
+        p->used > r->cap || p->next_seq == 0u) {
+        return 0;
+    }
+    for (i = 0; i < p->used; ++i) {
+        uint8_t c = r->buf[(p->head + i) % r->cap];
+
+        if (c == '\n') {
+            ++lines;
+            partial = 0u;
+        } else if ((c < 0x20u && c != '\t') || c >= 0x7fu || ++partial > MOLT_LOG_MAX_LINE) {
+            return 0;
+        }
+    }
+    if (lines > p->next_seq - 1u) {
+        return 0;
+    }
+    r->head = p->head;
+    r->used = p->used;
+    r->partial = partial;
+    r->lines = lines;
+    r->next_seq = p->next_seq;
+    r->first_seq = p->next_seq - lines;
+    return 1;
+}
+
+int molt_logring_open_persistent(molt_logring *r, uint8_t *buf, uint32_t cap, uint32_t epoch,
+                                 molt_logring_persist *persist, molt_logring_boot *boot)
+{
+    uint32_t prev_boots = persist != NULL ? persist->boots : 0u;
+    int restored;
+
+    if (persist == NULL || molt_logring_init(r, buf, cap, epoch) != 0) {
+        return -1;
+    }
+    restored = adopt(r, persist);
+    if (restored && r->partial != 0u) {
+        put_byte(r, '\n');              /* the previous run's last, unfinished line is a line now */
+    }
+    r->persist = persist;
+    persist->boots = restored ? (prev_boots < 0xffffffffu ? prev_boots + 1u : prev_boots) : 1u;
+    persist_sync(r);
+    if (boot != NULL) {
+        boot->restored = restored;
+        boot->boots = persist->boots;
+        boot->lines = restored ? r->lines : 0u;
+    }
     return 0;
 }
 
@@ -128,6 +215,7 @@ void molt_logring_write(molt_logring *r, const char *data, size_t n)
     for (i = 0; i < n; ++i) {
         put_byte(r, (uint8_t)data[i]);
     }
+    persist_sync(r);
     UNLOCK(r);
 }
 

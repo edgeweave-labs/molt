@@ -18,10 +18,41 @@ namespace remote_log {
 // the longest line (see molt/logring.h). Idempotent: a second call is a no-op
 // that reports whether the first one worked.
 //
-// Install early in app_main, before anything worth reading is logged. The
-// buffer is RAM only: a deep sleep or reboot empties it, and the new epoch
-// tells a remote reader that sequence numbers started over.
+// Install early in app_main, before anything worth reading is logged. This
+// variant's buffer is ordinary RAM: a deep sleep or reboot empties it, and the
+// new epoch tells a remote reader the device restarted. To keep the log across
+// those, use install_persistent() instead (one or the other, not both).
 bool install(std::size_t ring_bytes);
+
+// Same hook, but the ring lives in memory the caller provides and that a
+// restart does not clear (on ESP-IDF: RTC_NOINIT_ATTR; see PersistentStore).
+// The previous run's lines are still readable after a reboot, a panic, a
+// watchdog reset or a deep sleep; after a power loss the memory is garbage, the
+// header's checksum rejects it and the log starts empty (see molt/logring.h).
+// A separator line goes in first:
+//   === boot #N reset=<reset_reason::name()> kept=<lines of the previous run> ===
+// (kept=0 and boot #1 right after the memory was found invalid.) Because the
+// ring is in the slow RTC memory the log is smaller than a RAM ring would be
+// and each line costs a little more; pick the size with that in mind.
+// Idempotent like install().
+template <std::size_t N>
+struct PersistentStore {
+  molt_logring_persist state;
+  std::uint8_t bytes[N];
+};
+
+bool install_persistent(molt_logring_persist* state, std::uint8_t* bytes,
+                        std::size_t byte_count);
+
+template <std::size_t N>
+bool install_persistent(PersistentStore<N>& store) {
+  return install_persistent(&store.state, store.bytes, N);
+}
+
+// Which run of the persistent ring this is: 1 right after the memory was found
+// invalid (first boot, power loss), then one more per boot. 0 when the ring is
+// not persistent or not installed.
+std::uint32_t boot_count();
 
 bool installed();
 

@@ -24,6 +24,18 @@
  *   over, so the read restarts from the oldest line.
  * Locking: lock/unlock may be NULL; supply them when several tasks write
  *   (ESP_LOG) and read at once.
+ * Surviving a restart: molt_logring_open_persistent() keeps the ring's state in
+ *   a small header (molt_logring_persist) next to the buffer, both in memory a
+ *   soft reset or a deep sleep does not clear. The next boot adopts what is
+ *   there if the header checks out (magic, size, checksum) and the stored bytes
+ *   are plain log text, so the previous run's tail can still be read; anything
+ *   else (first boot ever, power lost, a write cut short by the reset) starts an
+ *   empty ring. The header is refreshed at the end of every write, so a reset
+ *   in the middle of one costs at most that line, or the whole log when it
+ *   lands inside the refresh itself. Sequence numbers continue across boots
+ *   (a retained line keeps its number); the epoch is new on every boot, so a
+ *   reader that remembers the old one gets `reset` and restarts from the oldest
+ *   retained line.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -33,6 +45,25 @@ extern "C" {
 #endif
 
 #define MOLT_LOG_MAX_LINE 200u
+#define MOLT_LOG_PERSIST_MAGIC 0x4d4c4f47u      /* "MLOG" */
+
+/* The part of a ring that has to outlive a restart. Put it, and the buffer it describes, in memory that survives
+ * (ESP-IDF: RTC_NOINIT_ATTR) and hand both to molt_logring_open_persistent(). */
+typedef struct {
+    uint32_t magic;
+    uint32_t cap;           /* size of the buffer it describes: a different size means a different layout */
+    uint32_t head;
+    uint32_t used;
+    uint32_t next_seq;
+    uint32_t boots;         /* runs that have used this buffer since it was last found invalid (1 = this is the first) */
+    uint32_t check;
+} molt_logring_persist;
+
+typedef struct {
+    int restored;           /* 1: the previous run's lines were kept */
+    uint32_t boots;         /* this run's number, as in molt_logring_persist */
+    uint32_t lines;         /* complete lines carried over from the previous run (0 when not restored) */
+} molt_logring_boot;
 
 typedef struct {
     uint8_t *buf;
@@ -49,6 +80,7 @@ typedef struct {
     void (*lock)(void *ctx);
     void (*unlock)(void *ctx);
     void *lock_ctx;
+    molt_logring_persist *persist;   /* NULL unless opened with molt_logring_open_persistent */
 } molt_logring;
 
 typedef struct {
@@ -70,6 +102,11 @@ typedef struct {
 /* `cap` must hold several of the longest line. `epoch` must differ on every boot (0 becomes 1).
  * Returns 0, or -1 when the buffer is too small. */
 int molt_logring_init(molt_logring *r, uint8_t *buf, uint32_t cap, uint32_t epoch);
+/* Like molt_logring_init, but the state lives in `persist` as well (see "Surviving a restart" above). `buf` must not be
+ * cleared by the platform between boots. If the previous run ended in the middle of a line, that line is closed so it
+ * can be read. Returns 0, or -1 when the buffer is too small. */
+int molt_logring_open_persistent(molt_logring *r, uint8_t *buf, uint32_t cap, uint32_t epoch,
+                                 molt_logring_persist *persist, molt_logring_boot *boot);
 void molt_logring_set_lock(molt_logring *r, void (*lock)(void *), void (*unlock)(void *), void *ctx);
 void molt_logring_write(molt_logring *r, const char *data, size_t n);
 

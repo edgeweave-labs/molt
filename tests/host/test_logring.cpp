@@ -159,3 +159,153 @@ HOST_TEST(logring_takes_the_lock_around_write_and_read) {
   EXPECT_EQ(g_locks, 2);
   EXPECT_EQ(g_unlocks, 2);
 }
+
+// ---- persistent ring: the state outlives the molt_logring object (a "reboot" is a new molt_logring on the same bytes)
+
+namespace {
+
+struct Store {
+  std::vector<uint8_t> bytes;
+  molt_logring_persist persist;
+  explicit Store(uint32_t cap = 1024) : bytes(cap, 0xA5) { memset(&persist, 0xA5, sizeof(persist)); }
+};
+
+struct Boot {
+  molt_logring ring;
+  molt_logring_boot info;
+  Boot(Store& s, uint32_t epoch) {
+    if (molt_logring_open_persistent(&ring, s.bytes.data(), static_cast<uint32_t>(s.bytes.size()), epoch, &s.persist,
+                                     &info) != 0) {
+      throw std::runtime_error("open refused");
+    }
+  }
+  void write(const std::string& s) { molt_logring_write(&ring, s.data(), s.size()); }
+  std::vector<std::string> lines() {
+    std::vector<char> text(4096);
+    std::vector<molt_logline> out(40);
+    molt_logread res;
+    molt_logring_read(&ring, 0, 0, 0, 40, text.data(), text.size(), out.data(), 40, &res);
+    std::vector<std::string> v;
+    for (uint32_t i = 0; i < res.count; ++i) v.emplace_back(text.data() + out[i].off, out[i].len);
+    return v;
+  }
+};
+
+}  // namespace
+
+HOST_TEST(persistent_ring_garbage_memory_starts_empty_as_boot_one) {
+  Store s;  // 0xA5 everywhere: what power-on RTC memory might hold
+  Boot b(s, 1);
+  EXPECT_TRUE(!b.info.restored);
+  EXPECT_EQ(b.info.boots, 1u);
+  EXPECT_EQ(b.info.lines, 0u);
+  EXPECT_EQ(b.lines().size(), static_cast<size_t>(0));
+}
+
+HOST_TEST(persistent_ring_keeps_the_previous_runs_lines_across_a_reboot) {
+  Store s;
+  {
+    Boot a(s, 1);
+    a.write("first run line 1\nfirst run line 2\n");
+  }
+  Boot b(s, 2);
+  EXPECT_TRUE(b.info.restored);
+  EXPECT_EQ(b.info.boots, 2u);
+  EXPECT_EQ(b.info.lines, 2u);
+  b.write("second run\n");
+  std::vector<std::string> l = b.lines();
+  EXPECT_EQ(l.size(), static_cast<size_t>(3));
+  EXPECT_EQ(l[0], std::string("first run line 1"));
+  EXPECT_EQ(l[2], std::string("second run"));
+  Boot c(s, 3);
+  EXPECT_EQ(c.info.boots, 3u);
+  EXPECT_EQ(c.lines().size(), static_cast<size_t>(3));
+}
+
+HOST_TEST(persistent_ring_sequence_numbers_continue_and_a_reader_is_told_to_restart) {
+  Store s;
+  {
+    Boot a(s, 0xAAAA);
+    a.write("one\ntwo\nthree\n");
+  }
+  Boot b(s, 0xBBBB);
+  b.write("four\n");
+  std::vector<char> text(512);
+  std::vector<molt_logline> out(40);
+  molt_logread res;
+  // a reader that had read up to seq 3 of the old epoch
+  molt_logring_read(&b.ring, 1, 3, 0xAAAA, 40, text.data(), text.size(), out.data(), 40, &res);
+  EXPECT_TRUE(res.reset);
+  EXPECT_EQ(res.epoch, 0xBBBBu);
+  EXPECT_EQ(res.count, 4u);
+  EXPECT_EQ(out[0].seq, 1u);
+  EXPECT_EQ(out[3].seq, 4u);
+}
+
+HOST_TEST(persistent_ring_closes_an_unfinished_last_line) {
+  Store s;
+  {
+    Boot a(s, 1);
+    a.write("complete\ncut off in the mid");
+  }
+  Boot b(s, 2);
+  EXPECT_TRUE(b.info.restored);
+  EXPECT_EQ(b.info.lines, 2u);
+  EXPECT_EQ(b.lines()[1], std::string("cut off in the mid"));
+}
+
+HOST_TEST(persistent_ring_survives_wrap_around_and_still_reads_whole_lines) {
+  Store s(1024);
+  {
+    Boot a(s, 1);
+    for (int i = 1; i <= 100; ++i) a.write("line " + std::to_string(i) + " xxxxxxxxxxxxxxxxxxxx\n");
+  }
+  Boot b(s, 2);
+  EXPECT_TRUE(b.info.restored);
+  std::vector<std::string> l = b.lines();
+  EXPECT_TRUE(l.size() > 5);
+  EXPECT_EQ(l.back(), std::string("line 100 xxxxxxxxxxxxxxxxxxxx"));
+  for (const std::string& x : l) EXPECT_TRUE(x.rfind("line ", 0) == 0);   // never cut in half
+}
+
+HOST_TEST(persistent_ring_rejects_a_bad_checksum_a_new_size_and_non_text_bytes) {
+  {
+    Store s;
+    { Boot a(s, 1); a.write("keep me\n"); }
+    s.persist.used += 1;                       // a header that was only half refreshed
+    Boot b(s, 2);
+    EXPECT_TRUE(!b.info.restored);
+    EXPECT_EQ(b.info.boots, 1u);
+  }
+  {
+    Store s(1024);
+    { Boot a(s, 1); a.write("keep me\n"); }
+    s.bytes.resize(2048);                      // firmware built with another ring size
+    Boot b(s, 2);
+    EXPECT_TRUE(!b.info.restored);
+  }
+  {
+    Store s;
+    { Boot a(s, 1); a.write("keep me\n"); }
+    s.bytes[2] = 0x01;                         // a header that checks out over bytes that are not log text
+    Boot b(s, 2);
+    EXPECT_TRUE(!b.info.restored);
+    EXPECT_EQ(b.lines().size(), static_cast<size_t>(0));
+  }
+}
+
+HOST_TEST(persistent_ring_refuses_a_buffer_that_is_too_small) {
+  Store s(100);
+  molt_logring ring;
+  EXPECT_EQ(molt_logring_open_persistent(&ring, s.bytes.data(), 100, 1, &s.persist, nullptr), -1);
+}
+
+HOST_TEST(persistent_ring_header_follows_every_write_so_a_reset_between_writes_loses_nothing) {
+  Store s;
+  Boot a(s, 1);
+  a.write("alpha\n");
+  // no clean shutdown here: reopen on the same bytes while `a` is still alive, as a reset would
+  Boot b(s, 2);
+  EXPECT_TRUE(b.info.restored);
+  EXPECT_EQ(b.lines()[0], std::string("alpha"));
+}

@@ -1,5 +1,7 @@
 #include "molt/remote_log.hpp"
 
+#include "molt/reset_reason.hpp"
+
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -14,6 +16,7 @@ namespace {
 
 molt_logring g_ring;
 bool g_installed = false;
+std::uint32_t g_boots = 0;
 vprintf_like_t g_previous = nullptr;
 portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -43,6 +46,13 @@ int hook(const char* format, va_list args) {
                                : vprintf(format, args);
 }
 
+// Only the install functions call this, once the ring is ready.
+void hook_up() {
+  molt_logring_set_lock(&g_ring, lock, unlock, nullptr);
+  g_previous = esp_log_set_vprintf(hook);
+  g_installed = true;
+}
+
 }  // namespace
 
 bool install(std::size_t ring_bytes) {
@@ -55,11 +65,31 @@ bool install(std::size_t ring_bytes) {
     heap_caps_free(storage);
     return false;
   }
-  molt_logring_set_lock(&g_ring, lock, unlock, nullptr);
-  g_previous = esp_log_set_vprintf(hook);
-  g_installed = true;
+  hook_up();
   return true;
 }
+
+bool install_persistent(molt_logring_persist* state, std::uint8_t* bytes,
+                        std::size_t byte_count) {
+  if (g_installed) return true;
+  molt_logring_boot boot;
+  if (bytes == nullptr ||
+      molt_logring_open_persistent(&g_ring, bytes,
+                                   static_cast<uint32_t>(byte_count),
+                                   esp_random(), state, &boot) != 0) {
+    return false;
+  }
+  hook_up();
+  g_boots = boot.boots;
+  char line[96];
+  const int n = snprintf(line, sizeof(line), "=== boot #%u reset=%s kept=%u ===\n",
+                         static_cast<unsigned>(boot.boots), reset_reason::name(),
+                         static_cast<unsigned>(boot.lines));
+  molt_logring_write(&g_ring, line, static_cast<std::size_t>(n));
+  return true;
+}
+
+std::uint32_t boot_count() { return g_boots; }
 
 bool installed() { return g_installed; }
 

@@ -110,7 +110,29 @@ many lines it was too slow to catch (`dropped`) and whether the device
 rebooted since the last read (`reset`, via a per-boot `epoch`). Lines are
 cleaned before they are stored: colour escapes are removed, control characters
 dropped, non-ASCII bytes become `?`, and a line is cut at
-`MOLT_LOG_MAX_LINE`. The buffer is RAM only, so a deep sleep empties it.
+`MOLT_LOG_MAX_LINE`. With `install` the buffer is ordinary RAM, so a deep
+sleep or a reboot empties it.
+
+To keep the log across a restart, use `remote_log::install_persistent` and put
+the store in memory the restart does not clear (on ESP-IDF, `RTC_NOINIT_ATTR`):
+
+```cpp
+RTC_NOINIT_ATTR static remote_log::PersistentStore<4096> g_log;   // slow RTC memory is 8 KB on an ESP32-S3
+remote_log::install_persistent(g_log);                            // first thing in app_main
+```
+
+After a soft reset, a panic, a watchdog reset or a deep sleep the next boot
+finds the previous run's lines still there and `remote_log::read` returns them
+(the new epoch makes a reader restart from the oldest retained line; sequence
+numbers keep counting). A separator line starts every run:
+`=== boot #N reset=<reason> kept=<lines> ===`. The state is checked (magic,
+size, checksum, and the bytes must be plain log text) before it is trusted, so
+after a power loss, when RTC memory holds garbage, the log simply starts empty
+(boot #1, `reset=power_on`). A reset that lands in the middle of the header
+refresh costs the whole log; one in the middle of a write costs that line.
+`remote_log::boot_count()` is the number after `#`, and
+`reset_reason::name()` (`molt/reset_reason.hpp`) is the ESP-IDF reset reason as
+a short stable name.
 
 The ring itself is plain C (`molt/logring.h`, no ESP-IDF, no heap) and is
 tested on the host; `remote_log` is the thin ESP-IDF part that feeds it.

@@ -11,6 +11,7 @@ idf_component_register(
         "src/ota_push.cpp"
         "src/logring.c"
         "src/remote_log.cpp"
+        "src/reset_reason.cpp"
         "src/ota_http.cpp"
         "src/ota_source_manifest.cpp"
         "src/ota_pull.cpp"
@@ -26,6 +27,7 @@ idf_component_register(
         esp-tls
         json
         esp_hw_support
+        esp_system
         heap
         log
         freertos

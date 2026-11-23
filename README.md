@@ -100,6 +100,19 @@ is never written. A consumer never needs to call `esp_ota_*` itself.
 harmless to call on every healthy boot; call it where the device decides the
 new image has earned the right to stay.
 
+## Booting the factory image
+
+`ota::boot_factory()` points the bootloader at the `factory` partition so the
+next reset boots it; it does not reboot, so a caller that must deliver a reply
+first can reboot afterwards. It is the recovery path for a device that has to
+be brought back to a known image (for instance a minimal one that can receive
+a fresh update). It returns `ESP_OK` when switched, `ESP_ERR_NOT_FOUND` when
+the partition table has no factory partition, and `ESP_ERR_INVALID_STATE` when
+the running image already is the factory image. The decision is the pure
+`ota::judge_boot_factory`, covered by the host tests. Molt boots the factory
+partition here but still never writes it. Getting from factory back to an OTA
+slot is an ordinary update.
+
 ## Remote log
 
 `remote_log::install(ring_bytes)` hooks `esp_log_set_vprintf`: everything

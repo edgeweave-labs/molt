@@ -67,4 +67,27 @@ constexpr RollbackDecision rollback_decision(bool state_readable,
                               : RollbackDecision::Rollback;
 }
 
+// What asking to boot the factory image should do.
+enum class BootFactoryDecision : uint8_t {
+  // There is no factory partition to go to. Refusing is the only honest answer:
+  // pointing the bootloader at nothing would leave the device unbootable.
+  NoFactory,
+  // The running image already is the factory image. Nothing to switch, and a
+  // reboot would only turn a no-op into an outage.
+  AlreadyThere,
+  // Point the bootloader at factory; the caller reboots.
+  Switch,
+};
+
+// Recovery path for an update that boots but is not wanted (or a device that
+// has to be brought back to the image that can receive a fresh one). The two
+// facts are observations; the partition table is what is trusted, so a claim
+// of "running from factory" on a table without one is still a refusal.
+constexpr BootFactoryDecision judge_boot_factory(bool has_factory,
+                                                 bool running_is_factory) {
+  if (!has_factory) return BootFactoryDecision::NoFactory;
+  return running_is_factory ? BootFactoryDecision::AlreadyThere
+                            : BootFactoryDecision::Switch;
+}
+
 }  // namespace ota

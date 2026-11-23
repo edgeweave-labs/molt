@@ -49,6 +49,31 @@ void rollback_and_reboot() {
   ESP_LOGE(kTag, "rollback unavailable: %s", esp_err_to_name(result));
 }
 
+esp_err_t boot_factory() {
+  const esp_partition_t* factory = esp_partition_find_first(
+      ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, nullptr);
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  switch (judge_boot_factory(
+          factory != nullptr,
+          running != nullptr && running->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY)) {
+    case BootFactoryDecision::NoFactory:
+      ESP_LOGE(kTag, "no factory partition to boot");
+      return ESP_ERR_NOT_FOUND;
+    case BootFactoryDecision::AlreadyThere:
+      ESP_LOGW(kTag, "already running the factory image");
+      return ESP_ERR_INVALID_STATE;
+    case BootFactoryDecision::Switch:
+      break;
+  }
+  const esp_err_t result = esp_ota_set_boot_partition(factory);
+  if (result == ESP_OK) {
+    ESP_LOGW(kTag, "boot partition set to factory; reset to enter it");
+  } else {
+    ESP_LOGE(kTag, "setting the boot partition to factory failed: %s", esp_err_to_name(result));
+  }
+  return result;
+}
+
 bool update_was_rejected() {
   const esp_partition_t* running = esp_ota_get_running_partition();
   esp_partition_iterator_t it = esp_partition_find(

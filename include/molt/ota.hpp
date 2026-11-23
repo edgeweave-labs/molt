@@ -30,6 +30,21 @@ esp_err_t mark_valid();
 // there never resets on its own).
 void rollback_and_reboot();
 
+// Points the bootloader at the factory partition so the next reset boots it.
+// Does not reboot: the caller decides when (a remote caller wants its reply
+// delivered first). The decision is the pure judge_boot_factory.
+//
+// Returns ESP_OK when the boot partition was switched, ESP_ERR_NOT_FOUND when
+// the table has no factory partition, and ESP_ERR_INVALID_STATE when the
+// running image already is the factory image (nothing to switch to; callers
+// that only want to *be* in factory can treat that as success). Any other
+// value is what esp_ota_set_boot_partition returned.
+//
+// Factory is only ever booted here, never written: Molt does not write it.
+// Under CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE the factory image runs without a
+// pending-verify state of its own, so no confirmation is needed for it to stay.
+esp_err_t boot_factory();
+
 // True when some app slot is recorded as INVALID or ABORTED, which is what the
 // bootloader leaves behind when it rejects an image.
 //

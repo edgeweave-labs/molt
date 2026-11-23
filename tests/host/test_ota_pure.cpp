@@ -460,3 +460,23 @@ HOST_TEST(ota_image_chip_expectation_is_overridable) {
                                         "board_alpha", kChipIdEsp32C6)
                   .verdict == ota::ImageVerdict::Ok);
 }
+
+// Recovery into the factory image must be possible exactly when there is a
+// factory partition and we are not already in it. "Already there" is its own
+// answer rather than a refusal: the caller wanted to be in factory and is, so
+// rebooting would only turn a no-op into an outage.
+HOST_TEST(ota_boot_factory_is_decided_from_two_facts) {
+  using ota::BootFactoryDecision;
+  EXPECT_TRUE(ota::judge_boot_factory(true, false) == BootFactoryDecision::Switch);
+  EXPECT_TRUE(ota::judge_boot_factory(true, true) == BootFactoryDecision::AlreadyThere);
+  EXPECT_TRUE(ota::judge_boot_factory(false, false) == BootFactoryDecision::NoFactory);
+  // A running-from-factory claim without a factory partition cannot be true;
+  // the table is what is trusted, so it is still a refusal.
+  EXPECT_TRUE(ota::judge_boot_factory(false, true) == BootFactoryDecision::NoFactory);
+}
+
+HOST_TEST(ota_boot_factory_decision_is_a_constant_expression) {
+  static_assert(ota::judge_boot_factory(true, false) == ota::BootFactoryDecision::Switch,
+                "factory present, running elsewhere: switch");
+  EXPECT_TRUE(true);
+}

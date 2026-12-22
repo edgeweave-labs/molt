@@ -272,12 +272,28 @@ HOST_TEST(ota_version_only_reports_newer_for_a_genuine_increase) {
   EXPECT_TRUE(!ota::is_newer("0.9.0", "0.10.0"));
 }
 
+// A component may be a date or a build number. Every digit counts.
+HOST_TEST(ota_version_compares_long_components_in_full) {
+  EXPECT_TRUE(ota::is_newer("1.0.20261224", "1.0.20261223"));
+  EXPECT_TRUE(!ota::is_newer("1.0.20261223", "1.0.20261224"));
+  EXPECT_TRUE(!ota::is_newer("1.0.2000000", "1.0.10000000"));
+  EXPECT_TRUE(ota::is_newer("202612240130", "202612240129"));
+  // Too long for any integer: the largest there is, never a wrapped-around one.
+  EXPECT_TRUE(ota::is_newer("99999999999999999999999.0", "5.0"));
+}
+
 HOST_TEST(ota_version_refuses_to_act_on_anything_it_cannot_parse) {
   // A garbage tag parses to 0.0.0, which would read as "newer than nothing".
   // Both sides must contain digits before any comparison is trusted.
   for (const char* junk : {"", "v", "latest", "nightly", "release"}) {
     EXPECT_TRUE(!ota::is_newer(junk, "0.1.0"));
     EXPECT_TRUE(!ota::is_newer("0.2.0", junk));
+  }
+  // Neither is a commit hash a version, though one may start with a digit: it is
+  // what `git describe` answers, and so PROJECT_VER, in a repository without tags.
+  for (const char* hash : {"0bdcc81-dirty", "1a2b3c4", "v0bdcc81"}) {
+    EXPECT_TRUE(!ota::is_newer("2.0.0", hash));
+    EXPECT_TRUE(!ota::is_newer(hash, "0.0.1"));
   }
   // A suffix after the numbers is fine and must not corrupt the comparison.
   EXPECT_TRUE(ota::is_newer("0.2.0-rc1", "0.1.0"));

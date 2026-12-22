@@ -26,6 +26,8 @@ int compare_versions(const std::string& a, const std::string& b);
 // so an automated path has to decide for itself, and "not older" is not good
 // enough. Anything unparseable answers false, because the failure mode of a
 // false positive here is a device that reinstalls the same firmware forever.
+// That includes a commit hash such as "0bdcc81-dirty", even though it starts
+// with a digit: a number directly followed by a letter is not a version.
 //
 // Inherits compare_versions's three-component limit: a difference that only
 // shows up in a fourth component is invisible here too. Concretely,

@@ -36,7 +36,8 @@ HOST_TEST(ota_manifest_refuses_to_compare_against_an_unparseable_version) {
   const char* json = R"({"version":"0.2.0","url":"https://h.example/f"})";
 
   ota::ReleaseInfo info;
-  EXPECT_TRUE(ota::parse_manifest(json, "9bdcc81-dirty", info));
+  // Starts with a 0: read as a number it would be older than anything.
+  EXPECT_TRUE(ota::parse_manifest(json, "0bdcc81-dirty", info));
   EXPECT_TRUE(info.ok);
   EXPECT_TRUE(!info.update_available);
   // The version still comes through, so a person reading a log or a serial

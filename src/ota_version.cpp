@@ -1,6 +1,8 @@
 #include "molt/ota_version.hpp"
 
 #include <cctype>
+#include <cstdint>
+#include <limits>
 
 namespace ota {
 namespace {
@@ -9,17 +11,15 @@ namespace {
 // any single separator. Stops at the first non-digit, so a "-rc1" or "+build"
 // suffix simply ends the numeric part rather than corrupting it.
 //
-// `saw_digit` reports whether a number was actually present, which is how a
-// string with no digits at all is told apart from a genuine leading zero.
-long next_component(const std::string& text, std::size_t& index,
-                    bool& saw_digit) {
-  saw_digit = false;
-  long value = 0;
+// Any number of digits: what does not fit is the largest value there is.
+// Wrapping could make a version compare as older than it is, and dropping
+// digits would make two of them equal.
+std::uint64_t next_component(const std::string& text, std::size_t& index) {
+  constexpr std::uint64_t kMax = std::numeric_limits<std::uint64_t>::max();
+  std::uint64_t value = 0;
   while (index < text.size() && std::isdigit(static_cast<unsigned char>(text[index]))) {
-    saw_digit = true;
-    // Clamp rather than overflow: a version field long enough to wrap is
-    // malformed, and wrapping could make it compare as older than it is.
-    if (value < 1'000'000) value = value * 10 + (text[index] - '0');
+    const std::uint64_t digit = static_cast<std::uint64_t>(text[index] - '0');
+    value = value > (kMax - digit) / 10 ? kMax : value * 10 + digit;
     ++index;
   }
   if (index < text.size() && text[index] == '.') ++index;
@@ -38,6 +38,16 @@ std::size_t start_of_digits(const std::string& text) {
   return index;
 }
 
+// Whether `text` starts with a number that ends like one. "0bdcc81" does not:
+// it is a commit hash, which is what PROJECT_VER is in a repository without tags.
+bool is_version(const std::string& text) {
+  std::size_t index = start_of_digits(text);
+  const std::size_t first = index;
+  while (index < text.size() && std::isdigit(static_cast<unsigned char>(text[index]))) ++index;
+  return index > first &&
+         (index == text.size() || !std::isalpha(static_cast<unsigned char>(text[index])));
+}
+
 }  // namespace
 
 int compare_versions(const std::string& a, const std::string& b) {
@@ -48,10 +58,8 @@ int compare_versions(const std::string& a, const std::string& b) {
   // comparison - see compare_versions's declaration in ota_version.hpp for
   // what that silently does to a caller whose scheme has one.
   for (int component = 0; component < 3; ++component) {
-    bool digit_a = false;
-    bool digit_b = false;
-    const long va = next_component(a, ia, digit_a);
-    const long vb = next_component(b, ib, digit_b);
+    const std::uint64_t va = next_component(a, ia);
+    const std::uint64_t vb = next_component(b, ib);
     if (va != vb) return va < vb ? -1 : 1;
   }
   return 0;
@@ -61,16 +69,7 @@ bool is_newer(const std::string& candidate, const std::string& running) {
   // A version with no digits at all parses as 0.0.0, which would read as
   // "newer" against nothing and equal against 0.0.0. Reject both inputs
   // outright instead of letting a garbage tag drive an install.
-  const std::size_t ca = start_of_digits(candidate);
-  const std::size_t ra = start_of_digits(running);
-  if (ca >= candidate.size() ||
-      !std::isdigit(static_cast<unsigned char>(candidate[ca]))) {
-    return false;
-  }
-  if (ra >= running.size() ||
-      !std::isdigit(static_cast<unsigned char>(running[ra]))) {
-    return false;
-  }
+  if (!is_version(candidate) || !is_version(running)) return false;
   return compare_versions(candidate, running) > 0;
 }
 

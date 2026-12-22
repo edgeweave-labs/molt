@@ -66,9 +66,10 @@ class PushUpdate {
     // next to it can tell "the image I think I flashed" from "the image that
     // is actually running". Empty when it cannot be determined.
     std::string image;
-    // Some other slot is recorded as a rejected image (ota::update_was_rejected):
-    // the bootloader rolled an update back at some point, and the marking stays
-    // until that slot is written again. Read once per boot, not per call.
+    // The last update did not stay (ota::last_update): it was started, not
+    // confirmed, and the device is back at the image before it. That alone may
+    // have been a power cut; `rejected` says it is not to be tried again.
+    bool went_back = false;
     bool rejected = false;
   };
   static Status status();
@@ -78,11 +79,11 @@ class PushUpdate {
   // pushed update, after it first reached the sender and was accepted.
   // Harmless in the steady state. Same result as ota::mark_valid(): unless it is
   // ESP_OK the next reset undoes the update, so report that, not success.
-  static esp_err_t confirm();
+  [[nodiscard]] static esp_err_t confirm();
 
   // Logs the slot layout, one line saying which slot is running (with its
-  // image version and whether it is still pending confirmation), and whether an
-  // earlier update was rejected. Call once at boot so a table that cannot
+  // image version and whether it is still pending confirmation), and what became of
+  // the last update if it did not stay. Call once at boot so a table that cannot
   // update or roll back is visible before it matters, and so a log alone shows
   // whether an update took effect or was rolled back.
   static void report_boot();

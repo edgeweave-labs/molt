@@ -13,9 +13,15 @@ Register::Register(const char* name, std::function<void()> test) {
 }
 }  // namespace host_tests
 
-int main() {
+// With arguments: only the cases whose name contains one of them.
+int main(int argc, char** argv) {
   int failures = 0;
+  std::size_t case_count = 0;
   for (const auto& [name, test] : host_tests::all_tests()) {
+    bool wanted = argc == 1;
+    for (int i = 1; i < argc; ++i) wanted = wanted || std::string(name).find(argv[i]) != std::string::npos;
+    if (!wanted) continue;
+    ++case_count;
     try {
       test();
       std::cout << "PASS " << name << '\n';
@@ -24,8 +30,7 @@ int main() {
       std::cout << "FAIL " << name << ": " << error.what() << '\n';
     }
   }
-  const std::size_t case_count = host_tests::all_tests().size();
   std::cout << case_count << " cases, " << failures
             << " failures\n";
-  return failures == 0 ? 0 : 1;
+  return failures == 0 && case_count > 0 ? 0 : 1;
 }

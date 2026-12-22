@@ -63,6 +63,7 @@ int g_power_cut_at = 0;
 bool g_broken = false;
 std::string g_broken_label;
 bool g_writes_only = false;
+std::string g_unreadable_label;
 bool g_nvs = true;
 
 bool broken(const esp_partition_t* part) {
@@ -196,7 +197,6 @@ namespace fake {
 long live_allocations() { return g_live_allocations; }
 
 void new_device(const std::vector<Slot>& table) {
-  std::memset(shared()->flash, 0xff, kFlashBytes);
   g_table.clear();
   std::uint32_t address = 0x10000;
   std::vector<Slot> whole = {{"nvs", ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, 0x4000}};
@@ -213,6 +213,7 @@ void new_device(const std::vector<Slot>& table) {
     if (address > kFlashBytes) throw std::runtime_error("the table does not fit the flash");
     g_table.push_back(part);
   }
+  std::memset(shared()->flash, 0xff, address);
 }
 
 void new_device(std::uint32_t factory_bytes, std::uint32_t ota_bytes) {
@@ -256,6 +257,12 @@ void flash(const char* label, const std::vector<std::uint8_t>& bytes) {
     return;
   }
   throw std::runtime_error("no such partition");
+}
+
+void damage(const char* label) {
+  for (const esp_partition_t& part : g_table) {
+    if (std::strcmp(part.label, label) == 0) shared()->flash[part.address + 2000] ^= 1;
+  }
 }
 
 std::string version_in(const char* label) {
@@ -323,6 +330,8 @@ void break_flash_of(const char* label) {
   g_writes_only = false;
 }
 
+void break_reads_of(const char* label) { g_unreadable_label = label; }
+
 void break_writes_to(const char* label) {
   break_flash_of(label);
   g_writes_only = true;
@@ -368,6 +377,7 @@ const esp_partition_t* esp_partition_verify(const esp_partition_t* partition) { 
 
 esp_err_t esp_partition_read(const esp_partition_t* part, size_t offset, void* out, size_t size) {
   if (!bounds(part, offset, size)) return ESP_ERR_INVALID_SIZE;
+  if (g_unreadable_label == part->label) return ESP_FAIL;
   std::memcpy(out, shared()->flash + part->address + offset, size);
   return ESP_OK;
 }
@@ -423,6 +433,7 @@ esp_err_t esp_partition_copy(const esp_partition_t*, uint32_t, const esp_partiti
 esp_err_t esp_partition_mmap(const esp_partition_t* part, size_t offset, size_t size,
                              esp_partition_mmap_memory_t, const void** out, esp_partition_mmap_handle_t* handle) {
   if (!bounds(part, offset, size)) return ESP_ERR_INVALID_SIZE;
+  if (g_unreadable_label == part->label) return ESP_FAIL;
   *out = shared()->flash + part->address + offset;
   *handle = 1;
   return ESP_OK;

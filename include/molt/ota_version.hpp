@@ -37,15 +37,29 @@ int compare_versions(const std::string& a, const std::string& b);
 // update. A caller whose build numbers live past the third component needs
 // to fold that number into patch, or compare it separately, before trusting
 // this.
+//
+// Nor is a suffix looked at: a device on 2.0.0-rc1 is not offered 2.0.0, nor
+// 2.0.0-rc2. A suffix does not say reliably which build is newer ("-dirty" and
+// "-5-g0bdcc81" come after the tag, "-rc1" before it), and guessing wrong is that
+// reinstall loop again. Give the final release a number of its own, or install
+// it by hand.
 bool is_newer(const std::string& candidate, const std::string& running);
 
-// True when both name the same release: equal in compare_versions, and with the
-// same text after it. "v1.2" and "1.2.0" are, "2.0.0-rc1" and "2.0.0" are not,
-// nor are "1.2.3.4" and "1.2.3.5".
-bool same_release(const std::string& a, const std::string& b);
+// Null when is_newer can compare the two, else an ASCII sentence that says why its
+// answer is false whatever the server offers. A project without a version tag is
+// in that state for good: PROJECT_VER is then a commit hash.
+const char* why_not_comparable(const std::string& candidate, const std::string& running);
 
-// same_release for a version read from an image, which has room for 31 characters
-// (esp_app_desc_t): of a longer one, only the beginning can be compared.
+// True when `image_version`, read from an image, is that of the release a server
+// calls `release`. The one rule for this; the two are often not the same text:
+//
+//   same      v1.2 and 1.2.0; 2.0.0 and 2.0.0-dirty, 2.0.0-0-g0bdcc81 (both from
+//             git describe) or 2.0.0+b7, on either side
+//   not same  2.0.0 and 2.0.0-rc1; 2.0.0 and 2.0.0-5-g0bdcc81 (a later commit);
+//             2.0.0+b7 and 2.0.0+b8; 1.2.3.4 and 1.2.3.5
+//
+// An image has room for 31 characters of its version (esp_app_desc_t). When it uses
+// all of them, a release that begins with them is the same too.
 bool is_release_of_image(const std::string& release, const std::string& image_version);
 
 }  // namespace ota

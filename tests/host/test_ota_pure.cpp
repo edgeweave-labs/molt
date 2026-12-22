@@ -244,14 +244,36 @@ HOST_TEST(ota_prefix_holds_an_upload_that_ends_inside_the_header) {
   EXPECT_EQ(static_cast<int>(inspector.buffered()), 40);
 }
 
-HOST_TEST(version_names_the_same_release_only_with_the_same_suffix) {
-  EXPECT_TRUE(ota::same_release("v1.2", " 1.2.0\n"));
-  EXPECT_TRUE(ota::same_release("2.0.0-rc1", "v2.0.0-rc1"));
-  EXPECT_TRUE(ota::same_release("1.2.3.4", "1.2.3.4"));
-  EXPECT_TRUE(!ota::same_release("2.0.0-rc1", "2.0.0"));
-  EXPECT_TRUE(!ota::same_release("2.0.0-rc1", "2.0.0-rc2"));
-  EXPECT_TRUE(!ota::same_release("1.2.3.4", "1.2.3.5"));
-  EXPECT_TRUE(!ota::same_release("1.2.3", "1.2.4"));
+// Either way round: the tag and the image may both be the one with the suffix.
+HOST_TEST(version_of_an_image_is_that_of_the_release_whatever_the_build_adds) {
+  const auto same = [](const std::string& a, const std::string& b) {
+    EXPECT_EQ(ota::is_release_of_image(a, b), ota::is_release_of_image(b, a));
+    return ota::is_release_of_image(a, b);
+  };
+  EXPECT_TRUE(same("v1.2", " 1.2.0\n"));
+  EXPECT_TRUE(same("2.0.0-rc1", "v2.0.0-rc1"));
+  EXPECT_TRUE(same("1.2.3.4", "1.2.3.4"));
+  EXPECT_TRUE(same("2.0.0", "v2.0.0-dirty"));
+  EXPECT_TRUE(same("2.0.0", "2.0.0+b7"));
+  EXPECT_TRUE(same("2.0.0", "v2.0.0-0-gabc1234"));
+  EXPECT_TRUE(same("2.0.0", "v2.0.0-0-gabc1234-dirty"));
+  EXPECT_TRUE(same("2.0.0-rc1", "v2.0.0-rc1-0-gabc1234"));
+  EXPECT_TRUE(same("2.0.0-rc1", "2.0.0-rc1+b7-dirty"));
+  EXPECT_TRUE(!same("2.0.0-rc1", "2.0.0"));
+  EXPECT_TRUE(!same("2.0.0-rc1-dirty", "2.0.0"));
+  EXPECT_TRUE(!same("2.0.0-rc1", "2.0.0-rc2"));
+  EXPECT_TRUE(!same("2.0.0+b7", "2.0.0+b8"));
+  EXPECT_TRUE(!same("2.0.0-5-gabc1234", "2.0.0"));
+  EXPECT_TRUE(!same("1.2.3.4", "1.2.3.5"));
+  EXPECT_TRUE(!same("1.2.3", "1.2.4"));
+  EXPECT_TRUE(!same("0bdcc81", "0bdcc82"));
+}
+
+HOST_TEST(version_check_says_why_it_cannot_compare) {
+  EXPECT_TRUE(ota::why_not_comparable("2.0.0", "1.0.0") == nullptr);
+  EXPECT_TRUE(ota::why_not_comparable("2.0.0", "2.0.0-dirty") == nullptr);
+  EXPECT_TRUE(std::string(ota::why_not_comparable("2.0.0", "0bdcc81-dirty")).find("running") != std::string::npos);
+  EXPECT_TRUE(std::string(ota::why_not_comparable("nightly", "1.0.0")).find("release") != std::string::npos);
 }
 
 // The image validator deliberately does not gate on version, so this function

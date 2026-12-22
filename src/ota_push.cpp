@@ -29,16 +29,6 @@ esp_err_t error_for(PushRefusal refusal) {
   return ESP_FAIL;
 }
 
-// update_was_rejected() walks every slot and logs a warning per rejected one, so
-// it is read once and remembered: the answer cannot change while the device
-// runs (only a boot decides it, and writing the slot again clears it, which
-// finish() reports through the reboot that follows).
-bool rejected_at_boot() {
-  static int cached = -1;
-  if (cached < 0) cached = update_was_rejected() ? 1 : 0;
-  return cached == 1;
-}
-
 std::string running_image_version() {
   const esp_app_desc_t* desc = esp_app_get_description();
   return desc != nullptr ? std::string(desc->version) : std::string();
@@ -101,7 +91,9 @@ PushUpdate::Status PushUpdate::status() {
   bool readable = false;
   s.pending = pending_verify(readable);
   s.image = running_image_version();
-  s.rejected = rejected_at_boot();
+  const LastUpdate last = last_update();
+  s.went_back = last.went_back;
+  s.rejected = last.rejected;
   return s;
 }
 
@@ -110,11 +102,16 @@ esp_err_t PushUpdate::confirm() { return mark_valid(); }
 void PushUpdate::report_boot() {
   (void)slot_layout();  // logs the layout line
   const Status s = status();
-  ESP_LOGI(kTag, "running slot=%s image=%s pending_verify=%d previous_update_rejected=%d",
+  ESP_LOGI(kTag,
+           "running slot=%s image=%s pending_verify=%d previous_update_went_back=%d "
+           "previous_update_rejected=%d",
            s.slot.c_str(), s.image.empty() ? "unknown" : s.image.c_str(),
-           s.pending ? 1 : 0, s.rejected ? 1 : 0);
-  if (s.rejected) {
-    ESP_LOGW(kTag, "a previous update was rejected by the bootloader");
+           s.pending ? 1 : 0, s.went_back ? 1 : 0, s.rejected ? 1 : 0);
+  const LastUpdate last = last_update();
+  if (last.went_back) {
+    ESP_LOGW(kTag, "the last update (%s) was not confirmed and this device went back; %s",
+             last.version.c_str(),
+             last.rejected ? "it is rejected" : "it may be tried again");
   }
 }
 

@@ -2,6 +2,9 @@
 #include "fake_http.hpp"
 #include "test_support.hpp"
 
+#include <cstdint>
+#include <functional>
+
 #include <esp_http_client.h>
 #include <esp_system.h>
 
@@ -113,36 +116,183 @@ HOST_TEST(device_failed_background_pull_gives_everything_back) {
   });
 }
 
-// A release that was rolled back is still the newest one on the server.
-HOST_TEST(device_check_does_not_offer_the_release_this_device_rolled_back) {
+// Update checks against a server whose release does not work. Each boot is one
+// round of an unattended device: check, install, restart.
+namespace {
+
+std::string manifest(const std::string& version) {
+  return R"({"version": ")" + version + R"(", "url": "https://fw.example/app.bin"})";
+}
+
+bool offered(const std::string& release) {
+  fake::web({{"https://fw.example/m.json", {200, "", manifest(release)}}});
+  const ota::ReleaseInfo info = ota::check_http_manifest("https://fw.example/m.json");
+  EXPECT_TRUE(info.ok);
+  // Both checks have to say the same.
+  fake::web({{"https://api.github.com/repos/o/n/releases/latest",
+              {200, "", R"({"tag_name": ")" + release + R"(", "assets": [{"name": "app.bin",)"
+                        R"( "browser_download_url": "https://github.com/o/n/app.bin"}]})"}}});
+  const ota::ReleaseInfo github = ota::check_github_release("o/n", ".bin");
+  EXPECT_TRUE(github.ok);
+  EXPECT_EQ(github.update_available, info.update_available);
+  return info.update_available;
+}
+
+ota::PullResult pull(const std::vector<std::uint8_t>& image, std::size_t arrives = SIZE_MAX) {
+  fake::Answer answer{200, "", text(image).substr(0, arrives)};
+  answer.announced_length = static_cast<long long>(image.size());
+  answer.cut_short = arrives < image.size();
+  fake::web({{"https://fw.example/app.bin", answer}});
+  return ota::pull_from_url("https://fw.example/app.bin");
+}
+
+enum class Trial { Reset, GivesUp };
+
+// How often the image starts in `boots` rounds.
+int starts(const std::string& release, const std::string& image_version, Trial trial, int boots = 12) {
+  int count = 0;
+  for (int i = 0; i < boots; ++i) {
+    const fake::Boot boot = fake::boot([&] {
+      if (ota::PushUpdate::status().pending) {
+        if (trial == Trial::GivesUp) ota::rollback_and_reboot();
+        return;
+      }
+      if (!offered(release)) return;
+      EXPECT_TRUE(pull(fake::image(image_version)) == ota::PullResult::Armed);
+      esp_restart();
+    });
+    if (boot.version == image_version) ++count;
+  }
+  return count;
+}
+
+void new_factory_device() {
   fake::new_device(0x40000, 0x40000);
   fake::flash("factory", fake::image("1.0.0"));
-  const auto check = [](const char* url) {
-    fake::web({{"https://fw.example/m.json", {200, "", kManifest}},
-               {"https://fw.example/next.json",
-                {200, "", R"({"version": "v2.0.1", "url": "https://fw.example/app.bin"})"}},
-               {"https://fw.example/app.bin", {200, "", text(fake::image("2.0.0"))}}});
-    return ota::check_http_manifest(url).update_available;
-  };
-  fake::boot([&] {
-    EXPECT_TRUE(check("https://fw.example/m.json"));
-    EXPECT_TRUE(ota::pull_from_url("https://fw.example/app.bin") == ota::PullResult::Armed);
+}
+
+}  // namespace
+
+HOST_TEST(device_does_not_install_a_release_again_that_gave_up_on_itself) {
+  for (const char* image : {"2.0.0", "2.0", "v2.0.0-dirty", "2.0.0+b7", "v2.0.0-0-gabc1234"}) {
+    new_factory_device();
+    EXPECT_EQ(starts("v2.0.0", image, Trial::GivesUp), 1);
+  }
+  new_factory_device();
+  EXPECT_EQ(starts("2.0.0+b7", "2.0.0", Trial::GivesUp), 1);
+  fake::boot([] {
+    EXPECT_EQ(ota::rejected_version(), "2.0.0");
+    EXPECT_TRUE(ota::PushUpdate::status().rejected);
+    EXPECT_TRUE(!offered("2.0.0"));
+    EXPECT_TRUE(offered("2.0.1"));
   });
-  EXPECT_EQ(fake::boot([] {}).version, "2.0.0");  // never confirmed
-  EXPECT_EQ(fake::boot([&] {
-    EXPECT_TRUE(!check("https://fw.example/m.json"));
-    EXPECT_TRUE(check("https://fw.example/next.json"));
-  }).version, "1.0.0");
+}
+
+// A reset does not say whose fault it was. Once may have been the power; an image
+// that never gets as far as a verdict is not tried for ever.
+HOST_TEST(device_tries_a_release_three_times_when_no_verdict_comes) {
+  for (const char* image : {"2.0.0", "v2.0.0-dirty"}) {
+    new_factory_device();
+    EXPECT_EQ(starts("2.0.0", image, Trial::Reset), static_cast<int>(ota::kUpdateTrials));
+    fake::boot([] {
+      EXPECT_TRUE(!offered("2.0.0"));
+      EXPECT_TRUE(ota::PushUpdate::status().rejected);
+    });
+  }
+}
+
+HOST_TEST(device_keeps_a_release_whose_first_trial_the_power_ended) {
+  new_factory_device();
+  EXPECT_EQ(starts("2.0.0", "2.0.0", Trial::Reset, 2), 1);
+  fake::boot([] {
+    EXPECT_TRUE(ota::PushUpdate::status().went_back);
+    EXPECT_TRUE(!ota::PushUpdate::status().rejected);
+    EXPECT_TRUE(offered("2.0.0"));
+    EXPECT_TRUE(pull(fake::image("2.0.0")) == ota::PullResult::Armed);
+  });
+  fake::boot([] { EXPECT_EQ(ota::mark_valid(), ESP_OK); });
+  EXPECT_EQ(fake::boot([] {
+    EXPECT_TRUE(!ota::PushUpdate::status().went_back);
+    EXPECT_TRUE(!ota::PushUpdate::status().rejected);
+  }).version, "2.0.0");
+}
+
+// The factory image has no boot record, so the one of the rejected image stays
+// for as long as no other update is armed, whatever is in the slot by then.
+HOST_TEST(device_offers_the_next_release_again_after_its_download_broke_off) {
+  const auto broken_off = [] {
+    EXPECT_TRUE(pull(fake::image("2.0.1", 20000), 9000) == ota::PullResult::TransportFailed);
+  };
+  const auto damaged = [] {
+    std::vector<std::uint8_t> image = fake::image("2.0.1", 20000);
+    image[9000] ^= 1;
+    EXPECT_TRUE(pull(image) == ota::PullResult::ImageRejected);
+  };
+  const auto still_right = [] {
+    fake::boot([] {
+      EXPECT_TRUE(!offered("2.0.0"));
+      EXPECT_TRUE(offered("2.0.1"));
+      EXPECT_EQ(ota::rejected_version(), "2.0.0");
+    });
+  };
+  for (const std::function<void()>& mishap : {std::function<void()>(broken_off), std::function<void()>(damaged)}) {
+    new_factory_device();
+    EXPECT_EQ(starts("2.0.0", "2.0.0", Trial::GivesUp), 1);
+    fake::boot(mishap);
+    still_right();
+  }
+  for (int cut = 1;; ++cut) {
+    new_factory_device();
+    EXPECT_EQ(starts("2.0.0", "2.0.0", Trial::GivesUp, 3), 1);
+    if (fake::boot(broken_off, cut).end != fake::End::PowerLost) break;
+    still_right();
+  }
+}
+
+// What tells images apart is the build, not the name.
+HOST_TEST(device_counts_the_trials_of_each_build_by_itself) {
+  new_factory_device();
+  for (int build = 0; build < 5; ++build) {
+    EXPECT_EQ(fake::boot([&] {
+      EXPECT_TRUE(!ota::PushUpdate::status().rejected);
+      EXPECT_TRUE(pull(fake::image("2.0.0", 4096, build)) == ota::PullResult::Armed);
+    }).version, "1.0.0");
+    EXPECT_EQ(fake::boot([] {}).version, "2.0.0");
+  }
+}
+
+// Rather offered once too often than never again.
+HOST_TEST(device_without_a_usable_nvs_withholds_nothing) {
+  new_factory_device();
+  fake::start_without_nvs(true);
+  EXPECT_EQ(starts("2.0.0", "2.0.0", Trial::GivesUp, 6), 3);
+  fake::start_without_nvs(false);
+  // Nor does a record that could not be replaced speak for another image.
+  new_factory_device();
+  fake::boot([] { EXPECT_TRUE(pull(fake::image("2.0.0")) == ota::PullResult::Armed); });
+  fake::boot([] { fake::break_flash_of("nvs"); });
+  for (int round = 0; round < 4; ++round) {
+    fake::boot([] {
+      fake::break_flash_of("nvs");
+      EXPECT_TRUE(!ota::PushUpdate::status().rejected);
+      EXPECT_TRUE(pull(fake::image("2.0.1")) == ota::PullResult::Armed);
+    });
+    EXPECT_EQ(fake::boot([] {}).version, "2.0.1");
+  }
+  fake::boot([] {
+    EXPECT_TRUE(offered("2.0.0"));
+    EXPECT_TRUE(offered("2.0.1"));
+  });
 }
 
 HOST_TEST(device_manifest_may_carry_long_notes_and_says_when_it_is_too_large) {
   on_device([] {
-    const auto manifest = [](std::size_t notes) {
+    const auto with_notes = [](std::size_t notes) {
       return R"({"version": "2.0.0", "url": "https://fw.example/app.bin", "notes": ")" +
              std::string(notes, 'n') + "\"}";
     };
-    fake::web({{"https://fw.example/long.json", {200, "", manifest(2000)}},
-               {"https://fw.example/huge.json", {200, "", manifest(20000)}}});
+    fake::web({{"https://fw.example/long.json", {200, "", with_notes(2000)}},
+               {"https://fw.example/huge.json", {200, "", with_notes(20000)}}});
     EXPECT_TRUE(ota::check_http_manifest("https://fw.example/long.json").update_available);
     const ota::ReleaseInfo huge = ota::check_http_manifest("https://fw.example/huge.json");
     EXPECT_TRUE(!huge.ok);
@@ -210,17 +360,13 @@ HOST_TEST(device_pull_refuses_a_download_that_was_cut_short) {
 // about the next.
 HOST_TEST(device_is_offered_the_release_after_a_rejected_candidate) {
   const auto offered_after = [](const std::string& rejected, const std::string& released) {
-    on_device([&] {
-      fake::web({{"https://fw.example/app.bin", {200, "", text(fake::image(rejected))}}});
-      EXPECT_TRUE(ota::pull_from_url("https://fw.example/app.bin") == ota::PullResult::Armed);
-    });
-    EXPECT_EQ(fake::boot([] {}).version, rejected);  // never confirmed
+    new_factory_device();
+    fake::boot([&] { EXPECT_TRUE(pull(fake::image(rejected)) == ota::PullResult::Armed); });
+    EXPECT_EQ(fake::boot([] { ota::rollback_and_reboot(); }).version, rejected);
     // A boot is a process of its own; how it ends is what it can tell.
     return fake::boot([&] {
       EXPECT_EQ(ota::rejected_version(), rejected);
-      fake::web({{"https://fw.example/m.json",
-                  {200, "", R"({"version": ")" + released + R"(", "url": "https://fw.example/app.bin"})"}}});
-      if (ota::check_http_manifest("https://fw.example/m.json").update_available) esp_restart();
+      if (offered(released)) esp_restart();
     }).end == fake::End::Restarted;
   };
   EXPECT_TRUE(offered_after("2.0.0-rc1", "2.0.0"));
@@ -230,6 +376,24 @@ HOST_TEST(device_is_offered_the_release_after_a_rejected_candidate) {
   // The image has room for 31 characters of its version.
   const std::string long_version = "2.0.0-rc1+build.20251223.nightly.7";
   EXPECT_TRUE(!offered_after(long_version.substr(0, 31), "v" + long_version));
+}
+
+// "Up to date" would be a guess, and the update never comes.
+HOST_TEST(device_says_that_its_own_version_cannot_be_compared) {
+  fake::new_device(0x40000, 0x40000);
+  fake::flash("factory", fake::image("0bdcc81-dirty"));
+  fake::boot([] {
+    fake::web({{"https://fw.example/m.json", {200, "", kManifest}},
+               {"https://api.github.com/repos/o/n/releases/latest",
+                {200, "", R"({"tag_name": "v2.0.0", "assets": [{"name": "app.bin",)"
+                          R"( "browser_download_url": "https://github.com/o/n/app.bin"}]})"}}});
+    for (const ota::ReleaseInfo& info : {ota::check_http_manifest("https://fw.example/m.json"),
+                                         ota::check_github_release("o/n", ".bin")}) {
+      EXPECT_TRUE(info.ok);
+      EXPECT_TRUE(!info.update_available);
+      EXPECT_TRUE(info.message.find("no version number") != std::string::npos);
+    }
+  });
 }
 
 // On a 32-bit device 4 GiB + 1 MiB would become 1 MiB.

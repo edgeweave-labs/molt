@@ -69,9 +69,32 @@ int compare_components(const std::string& a, std::size_t& ia, const std::string&
   return 0;
 }
 
-std::string without_trailing_space(std::string text) {
+bool drop_end(std::string& text, const std::string& end) {
+  if (text.size() < end.size() || text.compare(text.size() - end.size(), end.size(), end) != 0) return false;
+  text.resize(text.size() - end.size());
+  return true;
+}
+
+// What tells releases with the same three numbers apart: the text behind the
+// numbers, less what only says how it was built.
+struct Suffix {
+  std::string release;   // "-rc1", or a fourth component
+  std::string metadata;  // behind a '+'
+};
+
+Suffix suffix_of(std::string text) {
   while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.pop_back();
-  return text;
+  // git describe: "-dirty" for a changed tree, "-0-g<hash>" for the tag itself.
+  // "-5-g<hash>" is five commits later, and so another build than the tag's.
+  (void)drop_end(text, "-dirty");
+  const std::size_t hash = text.rfind("-0-g");
+  if (hash != std::string::npos && hash + 4 < text.size() &&
+      text.find_first_not_of("0123456789abcdef", hash + 4) == std::string::npos) {
+    text.resize(hash);
+  }
+  const std::size_t plus = text.find('+');
+  if (plus == std::string::npos) return {text, {}};
+  return {text.substr(0, plus), text.substr(plus + 1)};
 }
 
 }  // namespace
@@ -82,26 +105,34 @@ int compare_versions(const std::string& a, const std::string& b) {
   return compare_components(a, ia, b, ib);
 }
 
-bool same_release(const std::string& a, const std::string& b) {
+bool is_release_of_image(const std::string& release, const std::string& image_version) {
   std::size_t ia = 0;
   std::size_t ib = 0;
-  return compare_components(a, ia, b, ib) == 0 &&
-         without_trailing_space(a.substr(ia)) == without_trailing_space(b.substr(ib));
+  if (compare_components(release, ia, image_version, ib) != 0) return false;
+  const Suffix a = suffix_of(release.substr(ia));
+  const Suffix b = suffix_of(image_version.substr(ib));
+  if (a.release == b.release &&
+      (a.metadata.empty() || b.metadata.empty() || a.metadata == b.metadata)) {
+    return true;
+  }
+  // All of the room is used, so this may be the beginning of a longer one.
+  constexpr std::size_t kImageVersionRoom = 31;
+  if (image_version.size() < kImageVersionRoom) return false;
+  const std::string beginning = image_version.substr(start_of_digits(image_version));
+  return release.compare(start_of_digits(release), beginning.size(), beginning) == 0;
 }
 
-bool is_release_of_image(const std::string& release, const std::string& image_version) {
-  constexpr std::size_t kImageVersionRoom = 31;
-  if (image_version.size() < kImageVersionRoom) return same_release(release, image_version);
-  const std::string whole = release.substr(start_of_digits(release));
-  const std::string beginning = image_version.substr(start_of_digits(image_version));
-  return whole.compare(0, beginning.size(), beginning) == 0;
+const char* why_not_comparable(const std::string& candidate, const std::string& running) {
+  if (!is_version(running)) return "Cannot check for updates: the running firmware has no version number";
+  if (!is_version(candidate)) return "Cannot check for updates: the release has no version number";
+  return nullptr;
 }
 
 bool is_newer(const std::string& candidate, const std::string& running) {
   // A version with no digits at all parses as 0.0.0, which would read as
   // "newer" against nothing and equal against 0.0.0. Reject both inputs
   // outright instead of letting a garbage tag drive an install.
-  if (!is_version(candidate) || !is_version(running)) return false;
+  if (why_not_comparable(candidate, running) != nullptr) return false;
   return compare_versions(candidate, running) > 0;
 }
 

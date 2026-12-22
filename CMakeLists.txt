@@ -7,6 +7,8 @@ idf_component_register(
         "src/ota_progress.cpp"
         "src/ota_session.cpp"
         "src/ota.cpp"
+        "src/boot_records.cpp"
+        "src/last_update.cpp"
         "src/ota_layout.cpp"
         "src/ota_push.cpp"
         "src/logring.c"
@@ -23,7 +25,10 @@ idf_component_register(
         app_update
         esp_http_client
     PRIV_REQUIRES
+        bootloader_support
+        esp_app_format
         esp_partition
+        nvs_flash
         esp-tls
         json
         esp_hw_support

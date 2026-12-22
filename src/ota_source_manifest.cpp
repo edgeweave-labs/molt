@@ -79,10 +79,10 @@ bool parse_manifest(const char* json, const char* running_version,
 #ifndef MOLT_HOST_BUILD
 void withhold_rejected_release(ReleaseInfo& info) {
   if (!info.update_available) return;
-  const std::string rejected = rejected_version();
-  if (rejected.empty() || !is_release_of_image(info.version, rejected)) return;
-  ESP_LOGW(kTag, "not offering %s: this device installed it and went back",
-           info.version.c_str());
+  const LastUpdate last = last_update();
+  if (!last.rejected || !is_release_of_image(info.version, last.version)) return;
+  ESP_LOGW(kTag, "not offering %s: this device tried it (%s) and rejected it",
+           info.version.c_str(), last.version.c_str());
   info.update_available = false;
   info.message = "Update " + info.version + " was rejected by this device";
 }
@@ -143,14 +143,18 @@ ReleaseInfo check_http_manifest(const char* url) {
   }
 
   const esp_app_desc_t* desc = esp_app_get_description();
-  if (!parse_manifest(body.c_str(), desc != nullptr ? desc->version : "", info)) {
+  const std::string running = desc != nullptr ? desc->version : "";
+  if (!parse_manifest(body.c_str(), running.c_str(), info)) {
     ESP_LOGE(kTag, "manifest did not parse (%u bytes)", static_cast<unsigned>(body.size()));
     info.message = "Firmware host sent an unusable manifest";
     return info;
   }
-  ESP_LOGI(kTag, "manifest: version=%s update=%s", info.version.c_str(),
-           info.update_available ? "available" : "none");
-  info.message = info.update_available ? "Update available" : "Up to date";
+  ESP_LOGI(kTag, "manifest: running=%s version=%s update=%s", running.c_str(),
+           info.version.c_str(), info.update_available ? "available" : "none");
+  const char* const incomparable = why_not_comparable(info.version, running);
+  info.message = info.update_available     ? "Update available"
+                 : incomparable != nullptr ? incomparable
+                                           : "Up to date";
   withhold_rejected_release(info);
   return info;
 }

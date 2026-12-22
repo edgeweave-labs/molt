@@ -179,9 +179,14 @@ ReleaseInfo check_github_release(const char* owner_repo,
 
   const std::string running = running_version();
   info.update_available = is_newer(info.version, running);
-  info.message = info.update_available
-                     ? "Update " + info.version + " ready - select to install"
-                     : "Up to date (latest is " + info.version + ")";
+  const char* const incomparable = why_not_comparable(info.version, running);
+  if (info.update_available) {
+    info.message = "Update " + info.version + " ready - select to install";
+  } else if (incomparable != nullptr) {
+    info.message = incomparable;
+  } else {
+    info.message = "Up to date (latest is " + info.version + ")";
+  }
   withhold_rejected_release(info);
   ESP_LOGI(kTag, "update check: running=%s latest=%s newer=%d",
            running.c_str(), info.version.c_str(), info.update_available);

@@ -35,9 +35,10 @@ SlotLayout slot_layout() {
     // Anything else is a test or bootloader app partition: not somewhere an
     // update can land.
   }
-  // Deliberate no-op: the loop above already ran `it` to NULL, releasing it
-  // along the way. See ota.cpp's update_was_rejected() for the full
-  // reasoning behind keeping this trailing call anyway.
+  // Deliberate no-op, not a stray leftover: esp_partition_next already released
+  // `it` and returned NULL once the list ran out (see esp_partition/partition.c),
+  // and esp_partition_iterator_release documents NULL as a safe argument. IDF's
+  // own esp_partition_verify keeps the same trailing release after its loop.
   esp_partition_iterator_release(it);
 
   const SlotLayout layout = classify_slots(

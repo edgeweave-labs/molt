@@ -36,6 +36,8 @@ void new_device(std::uint32_t factory_bytes, std::uint32_t ota_bytes);
 std::vector<std::uint8_t> image(const std::string& version, std::size_t bytes = 4096, int build = 0);
 // Writes an image as a serial flash tool would.
 void flash(const char* label, const std::vector<std::uint8_t>& bytes);
+// Changes one bit past the header: the image can no longer be loaded.
+void damage(const char* label);
 // The version in the image header at the start of a partition.
 std::string version_in(const char* label);
 
@@ -70,5 +72,7 @@ void break_flash(bool broken);
 void break_flash_of(const char* label);
 // Erasing still works, writing does not: what was there is gone.
 void break_writes_to(const char* label);
+// Reading fails, for the rest of this boot ("" for none).
+void break_reads_of(const char* label);
 
 }  // namespace fake

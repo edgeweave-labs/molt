@@ -6,41 +6,33 @@
 #include <esp_system.h>
 
 #include <atomic>
-#include <cstring>
+
+#include "boot_records.hpp"
+#include "last_update.hpp"
 
 namespace ota {
 namespace {
 
 constexpr char kTag[] = "ota";
 
-// Set from before ESP-IDF rewrites the running image's boot record until that
-// has worked. It erases the record first: when the write then fails there is no
-// record left to say "pending", and the next reset goes back all the same.
-std::atomic<bool> g_confirm_unfinished{false};
-
-// A confirmation was begun and `state` does not say it was finished.
-bool still_unconfirmed(esp_ota_img_states_t state) {
-  return g_confirm_unfinished && state != ESP_OTA_IMG_VALID;
-}
+// Set from before ESP-IDF rewrites the running image's boot record, to confirm it
+// or to reject it, until that has worked. It erases the record first: when the
+// write then fails there is no record left to say "pending", and the next reset
+// goes back all the same.
+std::atomic<bool> g_rewrite_unfinished{false};
 
 // The running image is unconfirmed and its boot record is gone (see above).
 bool lost_boot_record() {
   esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
-  return g_confirm_unfinished &&
-         esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK;
+  return g_rewrite_unfinished && !running_image_state(state);
 }
 
 }  // namespace
 
 bool pending_verify(bool& readable) {
-  const esp_partition_t* running = esp_ota_get_running_partition();
-  if (running == nullptr) {
-    readable = false;
-    return false;
-  }
   esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
-  if (esp_ota_get_state_partition(running, &state) != ESP_OK) {
-    if (lost_boot_record()) {
+  if (!running_image_state(state)) {
+    if (g_rewrite_unfinished) {
       readable = true;
       return true;
     }
@@ -51,7 +43,9 @@ bool pending_verify(bool& readable) {
     return false;
   }
   readable = true;
-  return state == ESP_OTA_IMG_PENDING_VERIFY || still_unconfirmed(state);
+  // New: its record was written again while it ran, so its next start is a trial.
+  return state == ESP_OTA_IMG_PENDING_VERIFY || state == ESP_OTA_IMG_NEW ||
+         (g_rewrite_unfinished && state != ESP_OTA_IMG_VALID);
 }
 
 esp_err_t mark_valid() {
@@ -74,10 +68,11 @@ esp_err_t mark_valid() {
   esp_err_t result = lost_boot_record()
                          ? esp_ota_set_boot_partition(esp_ota_get_running_partition())
                          : ESP_OK;
-  g_confirm_unfinished = true;
+  g_rewrite_unfinished = true;
   if (result == ESP_OK) result = esp_ota_mark_app_valid_cancel_rollback();
   if (result == ESP_OK) {
-    g_confirm_unfinished = false;
+    g_rewrite_unfinished = false;
+    record_confirmed();
     ESP_LOGI(kTag, "image marked valid; rollback cancelled");
   } else {
     ESP_LOGE(kTag, "marking image valid failed: %s", esp_err_to_name(result));
@@ -97,12 +92,22 @@ void rollback_and_reboot() {
     ESP_LOGE(kTag, "not rolling back: the next boot is already set to another image");
     return;
   }
+  if (!esp_ota_check_rollback_is_possible()) {
+    // Rebooting anyway would just re-run the same unverified image, so stay put
+    // and leave the board diagnosable over serial.
+    ESP_LOGE(kTag, "image failed its verification window; there is nothing to roll back to");
+    return;
+  }
   ESP_LOGE(kTag, "image failed its verification window; rolling back");
-  const esp_err_t result = esp_ota_mark_app_invalid_rollback_and_reboot();
-  // Only reached when there is nothing to roll back to. Rebooting anyway
-  // would just re-run the same unverified image, so stay put and leave the
-  // board diagnosable over serial.
-  ESP_LOGE(kTag, "rollback unavailable: %s", esp_err_to_name(result));
+  record_given_up();
+  g_rewrite_unfinished = true;
+  const esp_err_t result = esp_ota_mark_app_invalid_rollback();
+  // Without the record saying so, a reset still leaves an image that is not
+  // confirmed. One that is would only start again.
+  bool readable = false;
+  if (result == ESP_OK || pending_verify(readable)) esp_restart();
+  g_rewrite_unfinished = false;
+  ESP_LOGE(kTag, "rolling back failed: %s", esp_err_to_name(result));
 }
 
 esp_err_t boot_factory() {
@@ -124,58 +129,15 @@ esp_err_t boot_factory() {
     case BootFactoryDecision::Switch:
       break;
   }
+  record_replaced();
   const esp_err_t result = esp_ota_set_boot_partition(factory);
   if (result == ESP_OK) {
-    g_confirm_unfinished = false;  // no record of this image is wanted any more
+    g_rewrite_unfinished = false;  // no record of this image is wanted any more
     ESP_LOGW(kTag, "boot partition set to factory; reset to enter it");
   } else {
     ESP_LOGE(kTag, "setting the boot partition to factory failed: %s", esp_err_to_name(result));
   }
   return result;
-}
-
-namespace {
-
-// The first slot whose image was tried and given up on, or null.
-const esp_partition_t* rejected_slot() {
-  const esp_partition_t* running = esp_ota_get_running_partition();
-  esp_partition_iterator_t it = esp_partition_find(
-      ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, nullptr);
-  const esp_partition_t* rejected = nullptr;
-  while (it != nullptr) {
-    const esp_partition_t* part = esp_partition_get(it);
-    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
-    // Skip the slot we booted from: it is either valid or still pending, and
-    // the rollback guard owns that verdict. Pending in any *other* slot means
-    // the bootloader started that image, could not load it and came back here.
-    if (part != running &&
-        esp_ota_get_state_partition(part, &state) == ESP_OK &&
-        (state == ESP_OTA_IMG_INVALID || state == ESP_OTA_IMG_ABORTED ||
-         state == ESP_OTA_IMG_PENDING_VERIFY)) {
-      ESP_LOGW(kTag, "slot %s is recorded as a rejected image", part->label);
-      if (rejected == nullptr) rejected = part;
-    }
-    it = esp_partition_next(it);
-  }
-  // Deliberate no-op, not a stray leftover: esp_partition_next already
-  // released `it` and returned NULL once the list ran out (see
-  // esp_partition/partition.c), and esp_partition_iterator_release documents
-  // NULL as a safe argument. IDF's own esp_partition_verify keeps the same
-  // trailing release after its loop for the same reason -- see also
-  // ota_layout.cpp's slot_layout(), which has the identical pattern.
-  esp_partition_iterator_release(it);
-  return rejected;
-}
-
-}  // namespace
-
-bool update_was_rejected() { return rejected_slot() != nullptr; }
-
-std::string rejected_version() {
-  const esp_partition_t* slot = rejected_slot();
-  esp_app_desc_t desc = {};
-  if (slot == nullptr || esp_ota_get_partition_description(slot, &desc) != ESP_OK) return {};
-  return std::string(desc.version, strnlen(desc.version, sizeof(desc.version)));
 }
 
 std::string running_slot_name() {

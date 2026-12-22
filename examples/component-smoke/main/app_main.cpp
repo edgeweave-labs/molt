@@ -16,6 +16,7 @@
 #include <molt/reset_reason.hpp>
 
 #include <esp_attr.h>
+#include <nvs_flash.h>
 
 #include <cstdint>
 
@@ -35,6 +36,7 @@ void on_progress(const ota::Progress& progress) {
 }  // namespace
 
 extern "C" void app_main(void) {
+  (void)nvs_flash_init();
   ota::set_progress_handler(on_progress);
 
   ota::PrefixInspector inspector("molt_component_smoke");
@@ -52,6 +54,7 @@ extern "C" void app_main(void) {
   bool readable = false;
   (void)ota::pending_verify(readable);
   (void)ota::update_was_rejected();
+  (void)ota::last_update().went_back;
   (void)ota::running_slot_name();
   (void)ota::boot_factory();
   const ota::SlotLayout layout = ota::slot_layout();

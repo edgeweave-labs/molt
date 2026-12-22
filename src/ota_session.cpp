@@ -2,6 +2,8 @@
 
 #include <atomic>
 
+#include "boot_records.hpp"
+#include "last_update.hpp"
 #include "molt/ota.hpp"
 #include "molt/ota_quiesce.hpp"
 
@@ -74,50 +76,6 @@ void Session::publish(Phase phase) {
 
 bool Session::available() { return g_writer.load() == nullptr; }
 
-namespace {
-
-// ESP-IDF keeps two boot records, and arming an update overwrites the one that is
-// not current. Normally that is an old image's. But when the current record is
-// not the running image's, the one overwritten would be, and with it goes the
-// only way back. That is so while an armed update waits for the restart, and
-// after the bootloader could not load an update and came back here by itself.
-// When that other image is the one about to be erased (`target`; with two slots
-// it always is), take its record out first, which leaves the running image's
-// alone and makes it current again. With more slots it can be a third one, and
-// then the record overwritten is not the running image's either.
-void drop_record_of_other_image(const esp_partition_t* target) {
-  const esp_partition_t* running = esp_ota_get_running_partition();
-  const esp_partition_t* next = esp_ota_get_boot_partition();
-  if (next == nullptr || next == running || next != target) {
-    return;  // the usual case, or boot_factory() has left no record at all
-  }
-  ESP_LOGW(kTag, "this update takes the place of the one in slot %s", next->label);
-  if (running->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) {
-    // Factory has no record of its own, and boots when there is none. An older
-    // image's goes too: the bootloader chose factory although it had that one.
-    const esp_err_t cleared = esp_ota_set_boot_partition(running);
-    if (cleared != ESP_OK) {
-      ESP_LOGW(kTag, "cannot clear the boot records: %s", esp_err_to_name(cleared));
-    }
-    return;
-  }
-  const esp_err_t result = esp_ota_mark_app_invalid_rollback();
-  // Not a reason to refuse the update: it fails when the running image has no
-  // record that could be lost, and then an update is what puts things right.
-  if (result != ESP_OK) {
-    ESP_LOGW(kTag, "the running image has no boot record to go back to: %s",
-             esp_err_to_name(result));
-    return;
-  }
-  // That record now says "rejected", which is what the bootloader writes about an
-  // image it gave up on. This one was only replaced. esp_ota_begin() removes it
-  // too, but not without CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE, nor when the
-  // slot cannot be erased.
-  (void)esp_ota_invalidate_inactive_ota_data_slot();
-}
-
-}  // namespace
-
 esp_err_t Session::open_slot() {
   const Session* nobody = nullptr;
   if (!g_writer.compare_exchange_strong(nobody, this)) {
@@ -177,7 +135,9 @@ esp_err_t Session::open_claimed_slot() {
   // future feeder cannot forget to call it.
   run_quiesce_hooks();
 
-  drop_record_of_other_image(partition_);
+  record_replaced();
+  const esp_err_t secured = secure_way_back();
+  if (secured != ESP_OK) return secured;
 
   // OTA_SIZE_UNKNOWN erases the whole partition, which is the only correct
   // choice when the feeder had no Content-Length to pass on.
@@ -311,6 +271,7 @@ esp_err_t Session::finish() {
              esp_err_to_name(result));
     return result;
   }
+  record_armed(partition_);
   ESP_LOGW(kTag, "slot %s armed with %u bytes; reboot to verify",
            partition_->label, static_cast<unsigned>(written_));
   publish(Phase::Armed);

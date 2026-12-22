@@ -90,6 +90,7 @@ find_package(Threads REQUIRED)
 add_executable(device_tests
     test_main.cpp
     test_device_update.cpp
+    test_device_model.cpp
     test_device_http.cpp
     test_device_confirm.cpp
     test_device_log.cpp
@@ -97,6 +98,8 @@ add_executable(device_tests
     fake_http.cpp
     fake_rtos.cpp
     ../../src/logring.c
+    ../../src/boot_records.cpp
+    ../../src/last_update.cpp
     ../../src/ota.cpp
     ../../src/ota_confirm.cpp
     ../../src/ota_http.cpp
@@ -158,8 +161,9 @@ target_compile_options(nvs PRIVATE -ffunction-sections)
 target_link_options(device_tests PRIVATE -Wl,--gc-sections)
 target_link_libraries(device_tests PRIVATE nvs Threads::Threads)
 set_source_files_properties(
-    test_device_update.cpp test_device_http.cpp test_device_confirm.cpp
+    test_device_update.cpp test_device_model.cpp test_device_http.cpp test_device_confirm.cpp
     test_device_log.cpp fake_device.cpp fake_http.cpp fake_rtos.cpp
+    ../../src/boot_records.cpp ../../src/last_update.cpp
     ../../src/ota.cpp ../../src/ota_confirm.cpp ../../src/ota_layout.cpp
     ../../src/ota_progress.cpp ../../src/ota_pull.cpp ../../src/ota_push.cpp
     ../../src/ota_session.cpp ../../src/ota_source_github.cpp

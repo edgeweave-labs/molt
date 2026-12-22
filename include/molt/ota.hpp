@@ -24,15 +24,17 @@ bool pending_verify(bool& readable);
 // Anything else means the rollback still stands: the next reset goes back to
 // the previous image, so do not report the update as kept. It may be called
 // again; until it answers ESP_OK the image counts as pending.
-esp_err_t mark_valid();
+[[nodiscard]] esp_err_t mark_valid();
 
 // Marks the running image bad and reboots into the previous one. Does not
-// return on success. Returns without doing anything when the next boot is
-// already set to another image. Called explicitly rather than left to a watchdog reset:
-// whether a hang resets a device at all depends on watchdog-panic
-// configuration, which is a per-project Kconfig choice Molt does not
-// control (the origin board runs its task watchdog without panic, so a hang
-// there never resets on its own).
+// return on success. Returns without doing anything when there is no image to go
+// back to, or when the next boot is already set to another image. This is a
+// verdict: the update checks do not offer this version again (last_update).
+//
+// Called explicitly rather than left to a watchdog reset: whether a hang resets
+// a device at all depends on watchdog-panic configuration, which is a
+// per-project Kconfig choice Molt does not control (the origin board runs its
+// task watchdog without panic, so a hang there never resets on its own).
 void rollback_and_reboot();
 
 // Points the bootloader at the factory partition so the next reset boots it.
@@ -52,19 +54,39 @@ void rollback_and_reboot();
 // pending-verify state of its own, so no confirmation is needed for it to stay.
 esp_err_t boot_factory();
 
-// True when some app slot is recorded as INVALID or ABORTED, which is what the
-// bootloader leaves behind when it rejects an image.
+// How often an update is started before the update checks stop offering it, when no
+// trial ended in a verdict.
 //
-// This is evidence that an update was rejected at some point, not proof that
-// it happened on the immediately preceding boot: the marking persists in
-// otadata until that slot is written again. It is reported anyway because the
-// alternative is that a rejected update leaves no trace a user can ever see.
-bool update_was_rejected();
+// The bootloader starts an update once per installation: any reset before
+// mark_valid() goes back to the previous image. That one reset may have been a
+// crash, or somebody pulling the plug, and nothing tells them apart. So it does
+// not condemn the image; the third time in a row does.
+inline constexpr unsigned kUpdateTrials = 3;
 
-// The version inside the rejected image, or empty when there is none or it can
-// no longer be read. The update checks (ota_source.hpp) do not offer this
-// version again: it is still the newest one on the server, and installing it
-// once more would end in the same rollback, for ever.
+// What became of the last update that was armed, when it did not stay.
+struct LastUpdate {
+  // It was started and not confirmed, or could not be loaded, and the device went
+  // back to the image before it.
+  bool went_back = false;
+  // It is not to be installed again: it gave up on itself (rollback_and_reboot) or
+  // went back kUpdateTrials times. The update checks (ota_source.hpp) do not offer
+  // it: it is still the newest one on the server, and would end the same way, for
+  // ever. Implies went_back.
+  bool rejected = false;
+  std::string version;  // of that image, from its own header; empty without went_back
+};
+
+// Reads the record Molt keeps in NVS (namespace "molt"), which names the image by
+// its version and build, not by its slot: a later download that breaks off
+// changes nothing here. The record goes when an update is confirmed and changes when
+// another one is armed. nvs_flash_init() must have been called; without it, or when
+// the record cannot be read or written, nothing counts as rejected.
+//
+// Call it on a task whose stack is in internal RAM: it reads flash, and may write.
+LastUpdate last_update();
+
+// last_update().rejected, and the version if it is (else empty).
+bool update_was_rejected();
 std::string rejected_version();
 
 // Human-readable running-slot name ("factory", "ota_0", ...) for logs and for

@@ -117,8 +117,9 @@ ReleaseInfo check_http_manifest(const char* url) {
   // body instead of being followed. See open_following_redirects.
   const int status = open_following_redirects(client, url);
   if (status < 0) {
-    info.message = status == kInsecureRedirect
-                       ? "Firmware manifest URL must be https"
+    info.message = status == kInsecureUrl ? "Firmware manifest URL must be https"
+                   : status == kInsecureRedirect
+                       ? "Firmware host redirects to an address that is not https"
                        : "Could not reach the firmware host";
     return info;
   }

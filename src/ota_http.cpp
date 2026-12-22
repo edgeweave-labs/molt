@@ -38,6 +38,14 @@ bool is_https(std::string_view url) {
          });
 }
 
+// Scheme, host and port of the next request, or empty. The rest of the URL does not
+// matter here, so it does no harm that a long one is cut.
+std::string where_to(esp_http_client_handle_t client) {
+  char url[512] = {};
+  if (esp_http_client_get_url(client, url, sizeof(url)) != ESP_OK) return {};
+  return std::string(url_authority(url));
+}
+
 // Reads the body of a redirect answer to its end. Closing the connection is not
 // enough: body bytes that came in together with the headers wait in the client's
 // buffer, and as long as host and port stay the same the next answer's body
@@ -176,8 +184,12 @@ int open_following_redirects(esp_http_client_handle_t client,
   constexpr int kMaxRedirects = 5;
   if (!is_https(original_url)) {
     ESP_LOGE(kTag, "refusing a URL that is not https");
-    return kInsecureRedirect;
+    return kInsecureUrl;
   }
+  // Compared as the client names it, like the redirects below: without a user name
+  // and password written into the URL, which would make the same host look like
+  // another one.
+  const std::string first = where_to(client);
   bool credentials_attached = true;
   for (int attempt = 0; attempt <= kMaxRedirects; ++attempt) {
     if (esp_http_client_open(client, 0) != ESP_OK) return -1;
@@ -194,15 +206,13 @@ int open_following_redirects(esp_http_client_handle_t client,
 
     // set_redirection has already rewritten the client's URL, so this reads
     // where the next request is actually going rather than where the Location
-    // header claimed. Only the scheme and the host matter here, so it does no
-    // harm that a long URL is cut.
-    char next[512] = {};
-    if (esp_http_client_get_url(client, next, sizeof(next)) != ESP_OK ||
-        !is_https(next)) {
+    // header claimed.
+    const std::string next = where_to(client);
+    if (!is_https(next)) {
       ESP_LOGE(kTag, "refusing a redirect that is not https");
       return kInsecureRedirect;
     }
-    if (credentials_attached && !same_authority(original_url, next)) {
+    if (credentials_attached && !same_authority(first, next)) {
       drop_credentials(client);
       credentials_attached = false;
       ESP_LOGI(kTag, "redirect leaves the firmware host; dropped the "

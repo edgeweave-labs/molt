@@ -323,8 +323,10 @@ HOST_TEST(device_pull_does_not_follow_a_redirect_out_of_https) {
   on_device([] {
     fake::web({{"https://fw.example/app.bin", {302, "http://cdn.example/app.bin", ""}},
                {"http://cdn.example/app.bin", {200, "", text(fake::image("6.6.6"))}}});
-    EXPECT_TRUE(ota::pull_from_url("https://fw.example/app.bin") != ota::PullResult::Armed);
+    // The URL that was configured is fine; do not send anybody to look at it.
+    EXPECT_TRUE(ota::pull_from_url("https://fw.example/app.bin") == ota::PullResult::InsecureRedirect);
     EXPECT_EQ(fake::requests().size(), std::size_t{1});
+    EXPECT_TRUE(ota::pull_from_url("http://fw.example/app.bin") == ota::PullResult::InsecureUrl);
   });
   EXPECT_EQ(fake::boot([] {}).version, "1.0.0");
 }
@@ -336,9 +338,10 @@ HOST_TEST(device_manifest_is_only_read_over_https) {
                {"https://fw.example/m.json", {200, "", kManifest}},
                {"https://fw.example/old.json", {301, "http://fw.example/m.json", ""}}});
     ota::set_request_headers_hook(attach_token);
-    EXPECT_TRUE(!ota::check_http_manifest("http://fw.example/m.json").ok);
+    EXPECT_EQ(ota::check_http_manifest("http://fw.example/m.json").message, "Firmware manifest URL must be https");
     EXPECT_TRUE(fake::requests().empty());
-    EXPECT_TRUE(!ota::check_http_manifest("https://fw.example/old.json").ok);
+    EXPECT_EQ(ota::check_http_manifest("https://fw.example/old.json").message,
+              "Firmware host redirects to an address that is not https");
     EXPECT_EQ(fake::requests().size(), std::size_t{1});
     EXPECT_TRUE(ota::check_http_manifest("https://fw.example/m.json").update_available);
   });
@@ -393,6 +396,43 @@ HOST_TEST(device_says_that_its_own_version_cannot_be_compared) {
       EXPECT_TRUE(!info.update_available);
       EXPECT_TRUE(info.message.find("no version number") != std::string::npos);
     }
+  });
+}
+
+HOST_TEST(device_pull_says_when_another_update_is_in_the_way) {
+  on_device([] {
+    static int failures = 0;
+    ota::set_progress_handler([](const ota::Progress& progress) {
+      if (progress.phase == ota::Phase::Failed) ++failures;
+    });
+    const std::vector<std::uint8_t> image = fake::image("3.0.0");
+    ota::PushUpdate pushed;
+    EXPECT_EQ(pushed.begin(image.size()), ESP_OK);
+    EXPECT_EQ(pushed.write(image.data(), 2000), ESP_OK);
+    const ota::PullResult result = pull(fake::image("2.0.0"));
+    EXPECT_TRUE(result == ota::PullResult::Busy);
+    EXPECT_EQ(std::string(ota::pull_result_message(result)), "Another update is in progress");
+    EXPECT_EQ(failures, 0);
+    EXPECT_EQ(pushed.write(image.data() + 2000, image.size() - 2000), ESP_OK);
+    EXPECT_EQ(pushed.finish(), ESP_OK);
+  });
+  EXPECT_EQ(fake::boot([] {}).version, "3.0.0");
+}
+
+// The client takes a user name and password out of the URL. Moving on within the
+// host is no reason to forget them; leaving it is.
+HOST_TEST(device_keeps_credentials_from_the_url_within_the_host_only) {
+  on_device([] {
+    fake::web({{"https://fw.example/rel", {302, "https://fw.example/app.bin", ""}},
+               {"https://fw.example/app.bin", {302, "https://cdn.example/app.bin", ""}},
+               {"https://cdn.example/app.bin", {200, "", text(fake::image("2.0.0"))}}});
+    ota::set_request_headers_hook([](esp_http_client_handle_t client) {
+      esp_http_client_set_authtype(client, HTTP_AUTH_TYPE_BASIC);
+    });
+    EXPECT_TRUE(ota::pull_from_url("https://device:secret@fw.example/rel") == ota::PullResult::Armed);
+    EXPECT_EQ(fake::requests()[0].headers.count("Authorization"), std::size_t{1});
+    EXPECT_EQ(fake::requests()[1].headers.count("Authorization"), std::size_t{1});
+    EXPECT_EQ(fake::requests()[2].headers.count("Authorization"), std::size_t{0});
   });
 }
 

@@ -10,6 +10,8 @@ enum class PullResult : uint8_t {
   // rollback guard decides whether it stays.
   Armed,
   InsecureUrl,
+  // The URL is https, the server redirects to an address that is not.
+  InsecureRedirect,
   TransportFailed,
   ImageRejected,
   WriteFailed,
@@ -19,6 +21,9 @@ enum class PullResult : uint8_t {
   // or rolled back -- this is not a flash fault, so it is distinguished from
   // WriteFailed rather than folded into it.
   RollbackPending,
+  // Another feeder is writing an update. Nothing was written, and no Phase::Failed
+  // is published: the progress on show is the other one's. Try again later.
+  Busy,
 };
 
 // Downloads firmware over HTTPS and feeds it through the same ota::Session the

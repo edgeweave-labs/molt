@@ -66,8 +66,8 @@ PullResult pull_from_url(const std::string& url) {
 
   const int status = open_following_redirects(client, url);
   if (status == kInsecureRedirect) {
-    report_failure("Firmware URL must be https");
-    return PullResult::InsecureUrl;
+    report_failure(pull_result_message(PullResult::InsecureRedirect));
+    return PullResult::InsecureRedirect;
   }
   if (status < 0) {
     report_failure("Could not reach the firmware host");
@@ -136,7 +136,8 @@ PullResult pull_from_url(const std::string& url) {
     const char* reason = update_error_message(written, session.verdict());
     ESP_LOGE(kTag, "firmware pull stopped: %s", reason);
     // Not over the head of the update that is in the way.
-    if (written != ESP_ERR_INVALID_STATE) report_failure(reason);
+    if (written == ESP_ERR_INVALID_STATE) return PullResult::Busy;
+    report_failure(reason);
     if (written == ESP_ERR_INVALID_VERSION || written == ESP_ERR_INVALID_SIZE) {
       return PullResult::ImageRejected;
     }
@@ -180,6 +181,8 @@ const char* pull_result_message(PullResult result) {
       return "Firmware armed; restart to verify";
     case PullResult::InsecureUrl:
       return "Firmware URL must be https";
+    case PullResult::InsecureRedirect:
+      return "Firmware host redirects to an address that is not https";
     case PullResult::TransportFailed:
       return "Could not download the firmware";
     case PullResult::ImageRejected:
@@ -188,6 +191,8 @@ const char* pull_result_message(PullResult result) {
       return "Could not write the firmware to flash";
     case PullResult::RollbackPending:
       return "Update blocked: running firmware not yet confirmed";
+    case PullResult::Busy:
+      return "Another update is in progress";
   }
   return "Update failed";
 }

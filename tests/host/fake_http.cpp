@@ -11,6 +11,16 @@ namespace {
 std::map<std::string, fake::Answer> g_answers;
 std::vector<fake::Request> g_requests;
 
+// As esp_http_client_set_url: a user name and password in the URL become the
+// client's, and get_url does not show them.
+std::string take_userinfo(std::string url, std::string& username) {
+  const std::size_t host = url.find("://") + 3;
+  const std::size_t at = url.find('@', host);
+  if (at == std::string::npos || at > url.find('/', host)) return url;
+  username = url.substr(host, url.find(':', host) - host);
+  return url.erase(host, at + 1 - host);
+}
+
 std::string authority_of(const std::string& url) {
   return url.substr(0, url.find('/', url.find("://") + 3));
 }
@@ -42,7 +52,7 @@ esp_err_t esp_crt_bundle_attach(void*) { return ESP_OK; }
 
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t* config) {
   auto* client = new esp_http_client;
-  client->url = config->url;
+  client->url = take_userinfo(config->url, client->username);
   if (config->buffer_size_tx > 0) client->tx_bytes = static_cast<std::size_t>(config->buffer_size_tx);
   return client;
 }

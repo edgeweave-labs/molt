@@ -61,8 +61,10 @@ void apply_request_headers(esp_http_client_handle_t client);
 // room to send a long URL or token. `url` must outlive the client's creation.
 esp_http_client_config_t request_config(const char* url);
 
-// open_following_redirects: the request, or a redirect it got, is not https.
+// open_following_redirects: a redirect does not go to https.
 inline constexpr int kInsecureRedirect = -2;
+// The same of the URL it was given.
+inline constexpr int kInsecureUrl = -3;
 
 // Opens `client`, following redirects, and leaves it positioned to read the
 // body. Returns the final status code, or a negative value if the request
@@ -70,8 +72,8 @@ inline constexpr int kInsecureRedirect = -2;
 //
 // https only, for the first URL and for every redirect: Molt checks no
 // signature, so TLS is the one thing that says whose firmware (or whose
-// manifest, which names the firmware) this is. A plain http:// hop answers
-// kInsecureRedirect without a request being sent.
+// manifest, which names the firmware) this is. For a plain http:// one the answer is
+// kInsecureUrl or kInsecureRedirect, and no request is sent to it.
 //
 // esp_http_client only follows redirects inside esp_http_client_perform();
 // the open/fetch_headers/read path a streaming feeder needs never reaches
@@ -79,8 +81,8 @@ inline constexpr int kInsecureRedirect = -2;
 // itself. esp_http_client_set_redirection is IDF's own function for the URL
 // rewriting, so that part is not reimplemented here.
 //
-// `original_url` is what the caller asked for. Any redirect away from its
-// authority must not carry the caller's credentials with it: the headers the
+// `original_url` is what the caller asked for, and what `client` was created with.
+// Any redirect away from its authority must not carry the caller's credentials with it: the headers the
 // hook attached are for the firmware host, and a redirect target is by
 // definition somewhere else. GitHub redirects release assets to a separate
 // object store that rejects a forwarded Authorization header anyway, so

@@ -4,6 +4,88 @@ Molt is firmware update machinery for ESP32 devices: it downloads an image,
 judges it before erasing anything, writes it into the inactive slot, and
 decides on the next boot whether the new image earned the right to stay.
 
+It is an ESP-IDF component written in C++17. The decisions (is this the right
+chip, does it fit, may this image stay) are pure functions that are tested on a
+PC; the ESP-IDF part is thin.
+
+## Status
+
+Version 0.1.0, not tagged yet: the API may still change, so pin a commit. It
+runs on ESP32-S3 devices. Nothing in the code is specific to a chip, but the
+maintainers have not tried other ESP32 families on hardware.
+
+Molt downloads over HTTPS only. It checks that an image is complete and meant
+for this chip and project; it does **not** check a signature. For that, enable
+ESP-IDF's secure boot or signed app images (see [SECURITY.md](SECURITY.md)).
+
+## Requirements
+
+- ESP-IDF v5.5.2 or newer. CI uses the version in `.idf-version`.
+- A partition table with two OTA slots, or one OTA slot and a `factory`
+  partition (see [Partition table](#partition-table)).
+- These settings in `sdkconfig.defaults`:
+
+  ```
+  CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+  CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+  ```
+
+  The first lets the bootloader return to the previous image when a new one is
+  never confirmed; the second is needed for HTTPS.
+
+## Quick start
+
+Add Molt to `main/idf_component.yml`, with the full hash of the commit you
+tested:
+
+```yaml
+dependencies:
+  molt:
+    git: https://github.com/edgeweave-labs/molt.git
+    version: <commit hash>
+```
+
+A device that asks a server for a new version and installs it. The network must
+be up before `check_and_update` runs:
+
+```cpp
+#include <molt/ota.hpp>
+#include <molt/ota_pull.hpp>
+#include <molt/ota_source.hpp>
+
+void confirm_this_image() {            // call it once the device works as it should
+  bool readable = false;
+  if (ota::pending_verify(readable) && readable) ota::mark_valid();
+}
+
+void check_and_update() {
+  const ota::ReleaseInfo release =
+      ota::check_http_manifest("https://example.com/firmware/manifest.json");
+  if (release.ok && release.update_available) {
+    ota::start_pull(release.firmware_url);   // downloads, checks, then restarts
+  }
+}
+```
+
+The manifest is a small JSON file next to the firmware image:
+
+```json
+{"version": "1.2.0", "url": "https://example.com/firmware/app.bin", "notes": "What changed"}
+```
+
+`version` is compared with the version of the running image (`PROJECT_VER` in
+your project). A complete project that compiles every part of Molt is in
+`examples/component-smoke`:
+
+```sh
+git clone https://github.com/edgeweave-labs/molt.git
+cd molt/examples/component-smoke
+idf.py set-target esp32s3 build     # with ESP-IDF activated in the shell
+```
+
+The checkout must be in a folder named `molt`: ESP-IDF names a component after
+its folder.
+
 Include the public API with:
 
 ```cpp
@@ -153,18 +235,21 @@ Serialising the result for a transport is the consumer's job.
 
 ## Development
 
-Run the host checks with:
+Run the host checks, which need CMake, a C++17 compiler and the source of
+ESP-IDF (for its cJSON; `IDF_PATH` says where it is):
 
 ```sh
+. /path/to/esp-idf/export.sh
 tests/host/run.sh
 ```
 
-Prove the public headers compile against ESP-IDF with:
+`scripts/bootstrap-idf.sh` installs the ESP-IDF version of `.idf-version` into
+`../.tools/` next to this checkout when you do not have it.
 
-```sh
-cd examples/component-smoke && idf.py build
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) for what
+Molt does and does not check about an image.
 
-## Licence
+## License
 
-Apache-2.0.
+Apache-2.0, see [LICENSE](LICENSE). The repository contains no third-party code;
+ESP-IDF and its cJSON are used from your ESP-IDF installation.

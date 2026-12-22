@@ -95,9 +95,9 @@ void application(const std::vector<Step>& steps) {
   Notes& note = notes();
   const ota::PushUpdate::Status status = ota::PushUpdate::status();
   note.pending = status.pending;
-  note.went_back = status.went_back;
-  note.rejected = status.rejected;
-  std::snprintf(note.last_version, sizeof(note.last_version), "%s", ota::last_update().version.c_str());
+  note.went_back = status.last_update.went_back;
+  note.rejected = status.last_update.rejected;
+  std::snprintf(note.last_version, sizeof(note.last_version), "%s", status.last_update.version.c_str());
   note.looked = true;
   for (std::size_t i = 0; i < steps.size(); ++i) {
     ++note.begun;
@@ -197,6 +197,9 @@ class Life {
     history_ += "\n    " + (boot.version.empty() ? "(bootloader)" : boot.slot + "=" + boot.version);
     if (boot.end == fake::End::NoBootableImage) return fail("nothing left to start");
     if (boot.version.empty()) {
+      // The bootloader was about to start it: that is one of its starts, and when
+      // the boot record is lost the update is undone.
+      for (const std::string& version : armed_) ++starts_[version];
       armed_for_sure_ = false;  // it may have lost the record it was rewriting
       return;
     }

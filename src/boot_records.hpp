@@ -16,6 +16,11 @@ bool running_image_state(esp_ota_img_states_t& state);
 // Whether a record the bootloader would still follow names `slot`.
 bool has_usable_record(const esp_partition_t* slot);
 
+// Whether the records can be read and none names `slot`, whatever its state. After
+// an update was armed there is, until ESP-IDF rewrites it and the power goes
+// between the erase and the write.
+bool has_lost_its_record(const esp_partition_t* slot);
+
 // Leaves the running image as the one the bootloader goes back to when the
 // update about to be written fails. Only for a running image that is not on trial.
 // Anything but ESP_OK: it could not be done, so do not write an update.

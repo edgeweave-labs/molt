@@ -91,9 +91,7 @@ PushUpdate::Status PushUpdate::status() {
   bool readable = false;
   s.pending = pending_verify(readable);
   s.image = running_image_version();
-  const LastUpdate last = last_update();
-  s.went_back = last.went_back;
-  s.rejected = last.rejected;
+  s.last_update = ota::last_update();
   return s;
 }
 
@@ -102,12 +100,12 @@ esp_err_t PushUpdate::confirm() { return mark_valid(); }
 void PushUpdate::report_boot() {
   (void)slot_layout();  // logs the layout line
   const Status s = status();
+  const LastUpdate& last = s.last_update;
   ESP_LOGI(kTag,
            "running slot=%s image=%s pending_verify=%d previous_update_went_back=%d "
            "previous_update_rejected=%d",
            s.slot.c_str(), s.image.empty() ? "unknown" : s.image.c_str(),
-           s.pending ? 1 : 0, s.went_back ? 1 : 0, s.rejected ? 1 : 0);
-  const LastUpdate last = last_update();
+           s.pending ? 1 : 0, last.went_back ? 1 : 0, last.rejected ? 1 : 0);
   if (last.went_back) {
     ESP_LOGW(kTag, "the last update (%s) was not confirmed and this device went back; %s",
              last.version.c_str(),

@@ -14,8 +14,8 @@ enum class RollbackDecision : uint8_t {
   // The image proved itself; cancel the pending rollback so the next reset
   // stays on this slot.
   MarkValid,
-  // The image did not prove itself. Roll back and reboot deliberately rather
-  // than waiting for a reset that may never come.
+  // The image did not prove itself. Go back deliberately rather than waiting for
+  // a reset that may never come; for the two ways to do that see below.
   Rollback,
 };
 
@@ -55,10 +55,18 @@ enum class RollbackDecision : uint8_t {
 // in PENDING_VERIFY because it arrived that way.
 //
 // The two failure directions are not symmetric, which is what settles the
-// close call. Too strict costs a rollback to the previous working image and a
-// re-push, when for instance the access point happened to be down during the
-// window. Too lenient costs a device that answers nothing until someone can
-// get to it by whatever access path does not depend on the network.
+// close call. Too strict costs a return to the previous working image, when for
+// instance the access point happened to be down during the window. Too lenient
+// costs a device that answers nothing until someone can get to it by whatever
+// access path does not depend on the network.
+//
+// How to go back depends on which piece is missing, because rollback_and_reboot()
+// is a verdict on the image: the update checks never offer that release again.
+// - `renders` false is the image's own fault: call rollback_and_reboot().
+// - Only `reachable` false may be the network's: restart with esp_restart(). An
+//   unconfirmed image goes back all the same, and it counts as one of its
+//   kUpdateTrials (ota.hpp). An image that broke its own networking uses them up;
+//   a good one is installed again once the network is there.
 constexpr RollbackDecision rollback_decision(bool state_readable,
                                              bool pending_verify, bool renders,
                                              bool reachable) {

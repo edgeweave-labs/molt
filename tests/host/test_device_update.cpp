@@ -4,10 +4,13 @@
 #include "test_support.hpp"
 
 #include <algorithm>
+#include <functional>
+#include <string>
 #include <vector>
 
 #include <esp_ota_ops.h>
 #include <esp_system.h>
+#include <nvs.h>
 
 #include "molt/ota.hpp"
 #include "molt/ota_layout.hpp"
@@ -64,8 +67,8 @@ HOST_TEST(device_update_never_confirmed_goes_back_to_the_previous_image) {
   EXPECT_EQ(fake::boot([] {}).version, "2.0.0");  // resets without confirming
   EXPECT_EQ(fake::boot([] {
     // One reset: it may have been somebody at the power switch.
-    EXPECT_TRUE(ota::PushUpdate::status().went_back);
-    EXPECT_TRUE(!ota::PushUpdate::status().rejected);
+    EXPECT_TRUE(ota::PushUpdate::status().last_update.went_back);
+    EXPECT_TRUE(!ota::PushUpdate::status().last_update.rejected);
     EXPECT_EQ(ota::last_update().version, "2.0.0");
   }).version, "1.0.0");
 }
@@ -189,6 +192,64 @@ HOST_TEST(device_rolls_back_an_image_whose_boot_record_is_lost) {
   EXPECT_EQ(fake::boot([] {}).version, "1.0.0");
 }
 
+// ... and the device remembers it, although no boot record tells of the image.
+HOST_TEST(device_remembers_a_verdict_given_after_the_boot_record_was_lost) {
+  device_running("1.0.0");
+  fake::boot([] { push_and_restart(fake::image("2.0.0")); });
+  fake::boot([] {
+    fake::break_writes_to("otadata");
+    EXPECT_TRUE(ota::mark_valid() != ESP_OK);
+    ota::rollback_and_reboot();
+  });
+  for (int i = 0; i < 2; ++i) {
+    EXPECT_EQ(fake::boot([] {
+      EXPECT_TRUE(ota::last_update().rejected);
+      EXPECT_EQ(ota::last_update().version, "2.0.0");
+    }).version, "1.0.0");
+  }
+}
+
+// Confirming rewrites the boot record. When the power goes on the way, the update
+// is undone, and the device says so.
+HOST_TEST(device_says_that_an_update_was_undone_while_it_was_confirmed) {
+  int undone = 0;
+  for (int cut = 1;; ++cut) {
+    device_running("1.0.0");
+    fake::boot([] { push_and_restart(fake::image("2.0.0")); });
+    if (fake::boot(confirm, cut).end == fake::End::Returned) break;
+    for (int i = 0; i < 2; ++i) {
+      if (fake::boot([] {
+            if (ota::running_slot_name() != "ota_0") return;
+            EXPECT_TRUE(ota::last_update().went_back);
+            EXPECT_TRUE(!ota::last_update().rejected);
+            EXPECT_EQ(ota::last_update().version, "2.0.0");
+          }).version == "1.0.0") ++undone;
+    }
+  }
+  EXPECT_TRUE(undone > 4);
+}
+
+// The verdict is kept before the boot record is changed: once that says "invalid",
+// it is too late to count the image among those that merely did not get to one.
+HOST_TEST(device_remembers_a_verdict_before_it_acts_on_it) {
+  int rejected = 0;
+  for (int cut = 1;; ++cut) {
+    device_running("1.0.0");
+    fake::boot([] { push_and_restart(fake::image("2.0.0")); });
+    const fake::Boot giving_up = fake::boot([] { ota::rollback_and_reboot(); }, cut);
+    fake::boot([] {
+      esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+      const esp_partition_t* slot = esp_partition_find_first(
+          ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_1, nullptr);
+      if (esp_ota_get_state_partition(slot, &state) != ESP_OK || state != ESP_OTA_IMG_INVALID) return;
+      EXPECT_TRUE(ota::last_update().rejected);
+      esp_restart();
+    }).end == fake::End::Restarted ? ++rejected : 0;
+    if (giving_up.end == fake::End::Restarted) break;
+  }
+  EXPECT_TRUE(rejected > 0);
+}
+
 // The verdict is that the image must not stay. That its record could not be
 // changed, or was lost half way, does not turn it into one that may.
 HOST_TEST(device_rolls_back_although_the_boot_record_cannot_be_written) {
@@ -201,8 +262,8 @@ HOST_TEST(device_rolls_back_although_the_boot_record_cannot_be_written) {
       ota::rollback_and_reboot();
     }).end == fake::End::Restarted);
     EXPECT_EQ(fake::boot([] {
-      EXPECT_TRUE(ota::PushUpdate::status().rejected);
-      EXPECT_EQ(ota::rejected_version(), "2.0.0");
+      EXPECT_TRUE(ota::PushUpdate::status().last_update.rejected);
+      EXPECT_EQ(ota::last_update().version, "2.0.0");
     }).version, "1.0.0");
   }
 }
@@ -216,10 +277,10 @@ HOST_TEST(device_stays_in_an_image_that_has_no_other_to_go_back_to) {
   EXPECT_TRUE(fake::boot([] {
     ota::rollback_and_reboot();
     EXPECT_TRUE(ota::PushUpdate::status().pending);
-    EXPECT_TRUE(!ota::PushUpdate::status().rejected);
+    EXPECT_TRUE(!ota::PushUpdate::status().last_update.rejected);
     confirm();
   }).end == fake::End::Returned);
-  EXPECT_EQ(fake::boot([] { EXPECT_TRUE(!ota::PushUpdate::status().went_back); }).version, "2.0.0");
+  EXPECT_EQ(fake::boot([] { EXPECT_TRUE(!ota::PushUpdate::status().last_update.went_back); }).version, "2.0.0");
 }
 
 // A verdict that could not be carried out: the image still runs, so nothing went
@@ -227,8 +288,8 @@ HOST_TEST(device_stays_in_an_image_that_has_no_other_to_go_back_to) {
 HOST_TEST(device_does_not_call_the_running_image_rejected) {
   device_running("1.0.0");
   const auto still_here = [] {
-    EXPECT_TRUE(!ota::PushUpdate::status().went_back);
-    EXPECT_TRUE(!ota::PushUpdate::status().rejected);
+    EXPECT_TRUE(!ota::PushUpdate::status().last_update.went_back);
+    EXPECT_TRUE(!ota::PushUpdate::status().last_update.rejected);
   };
   EXPECT_TRUE(fake::boot([&] {
     fake::break_flash_of("otadata");
@@ -396,6 +457,24 @@ HOST_TEST(device_rolls_back_an_unconfirmed_image_in_a_table_of_three_slots) {
   EXPECT_TRUE(fake::boot([] {}).version != "2.1.0");
 }
 
+// Installed by cable after all: it runs, so nobody should read that it was undone.
+HOST_TEST(device_does_not_call_the_running_image_rejected_in_another_slot) {
+  fake::new_device(kSlot, kSlot);
+  fake::flash("factory", fake::image("1.0.0"));
+  fake::boot([] { push_and_restart(fake::image("2.0.0")); });
+  fake::boot([] { ota::rollback_and_reboot(); });
+  EXPECT_EQ(fake::boot([] { EXPECT_TRUE(ota::last_update().rejected); }).version, "1.0.0");
+  fake::flash("factory", fake::image("2.0.0"));
+  EXPECT_EQ(fake::boot([] {
+    EXPECT_TRUE(!ota::last_update().went_back);
+    EXPECT_TRUE(!ota::last_update().rejected);
+    EXPECT_EQ(ota::last_update().version, "");
+  }).slot, "factory");
+  // Another build of the same version is another image.
+  fake::flash("factory", fake::image("2.0.0", 4096, 1));
+  fake::boot([] { EXPECT_TRUE(ota::last_update().rejected); });
+}
+
 // Replaced before it ever ran is not the same as tried and given up on.
 HOST_TEST(device_does_not_call_a_replaced_update_rejected) {
   device_running("1.0.0");
@@ -405,7 +484,7 @@ HOST_TEST(device_does_not_call_a_replaced_update_rejected) {
     EXPECT_TRUE(push(fake::image("2.0.1")) != ESP_OK);
   });
   fake::boot([] {
-    EXPECT_TRUE(!ota::PushUpdate::status().went_back);
+    EXPECT_TRUE(!ota::PushUpdate::status().last_update.went_back);
     EXPECT_EQ(ota::last_update().version, "");
     EXPECT_TRUE(esp_ota_get_last_invalid_partition() == nullptr);  // nor by IDF
   });
@@ -424,7 +503,7 @@ HOST_TEST(device_does_not_call_a_replaced_update_rejected_in_factory) {
     abandoned.abort();
   });
   EXPECT_EQ(fake::boot([] {
-    EXPECT_TRUE(!ota::PushUpdate::status().went_back);
+    EXPECT_TRUE(!ota::PushUpdate::status().last_update.went_back);
     push_and_restart(fake::image("2.0.1"));
   }).slot, "factory");
   EXPECT_EQ(fake::boot(confirm).version, "2.0.1");
@@ -503,7 +582,7 @@ HOST_TEST(device_reports_an_update_the_bootloader_could_not_load) {
   device_running("1.0.0");
   fake::boot([] { push_and_restart(fake::image("2.0.0")); });
   fake::damage("ota_1");
-  EXPECT_EQ(fake::boot([] { EXPECT_TRUE(ota::PushUpdate::status().went_back); }).version, "1.0.0");
+  EXPECT_EQ(fake::boot([] { EXPECT_TRUE(ota::PushUpdate::status().last_update.went_back); }).version, "1.0.0");
 }
 
 HOST_TEST(device_is_free_for_another_update_after_one_failed) {
@@ -572,4 +651,148 @@ HOST_TEST(device_push_that_fails_ends_in_the_failed_phase) {
     abandoned.abort();
     EXPECT_TRUE(g_phases.back() == ota::Phase::Failed);
   });
+}
+
+namespace {
+
+// Blobs of one size, as many as there is room for: what is left then is not enough
+// for Molt's record, but may be enough for ESP-IDF to look for more.
+void fill_nvs(std::size_t blob_bytes) {
+  const std::vector<std::uint8_t> blob(blob_bytes, 0x5a);
+  nvs_handle_t handle;
+  EXPECT_EQ(nvs_open("app", NVS_READWRITE, &handle), ESP_OK);
+  esp_err_t result = ESP_OK;
+  for (int i = 0; result == ESP_OK; ++i) {
+    result = nvs_set_blob(handle, ("k" + std::to_string(i)).c_str(), blob.data(), blob.size());
+  }
+  EXPECT_EQ(result, ESP_ERR_NVS_NOT_ENOUGH_SPACE);
+  nvs_close(handle);
+}
+
+// Changes the stored record behind Molt's back.
+void change_record(const std::function<void(std::vector<std::uint8_t>&)>& change) {
+  fake::boot([&] {
+    nvs_handle_t handle;
+    EXPECT_EQ(nvs_open("molt", NVS_READWRITE, &handle), ESP_OK);
+    std::size_t length = 0;
+    EXPECT_EQ(nvs_get_blob(handle, "last_update", nullptr, &length), ESP_OK);
+    std::vector<std::uint8_t> bytes(length);
+    EXPECT_EQ(nvs_get_blob(handle, "last_update", bytes.data(), &length), ESP_OK);
+    change(bytes);
+    EXPECT_EQ(nvs_set_blob(handle, "last_update", bytes.data(), bytes.size()), ESP_OK);
+    nvs_close(handle);
+  });
+}
+
+}  // namespace
+
+// A question may be asked once a second. What cannot be stored must not wear out
+// the flash that holds the Wi-Fi credentials too.
+HOST_TEST(device_writes_once_when_there_is_no_room_for_the_record) {
+  for (const std::size_t blob_bytes : {20, 40, 80, 200}) {
+    const auto operations = [&](int questions) {
+      device_running("1.0.0");
+      fake::boot([] { push_and_restart(fake::image("2.0.0")); });
+      fake::boot([&] { fill_nvs(blob_bytes); });
+      return fake::boot([&] {
+        for (int i = 0; i < questions; ++i) {
+          const ota::LastUpdate last = ota::PushUpdate::status().last_update;
+          EXPECT_TRUE(last.went_back);
+          EXPECT_TRUE(!last.rejected);
+          EXPECT_EQ(last.version, "2.0.0");
+        }
+      }).cut_points;
+    };
+    EXPECT_EQ(operations(50), operations(1));
+  }
+}
+
+// Flash that fails says nothing about an update that was armed and never started.
+HOST_TEST(device_makes_nothing_up_when_the_flash_fails) {
+  device_running("1.0.0");
+  fake::boot([] {
+    EXPECT_EQ(push(fake::image("2.0.0")), ESP_OK);
+    fake::break_reads_of("otadata");
+    EXPECT_TRUE(!ota::last_update().went_back);
+  });
+  device_running("1.0.0");
+  fake::boot([] {
+    EXPECT_EQ(push(fake::image("2.0.0")), ESP_OK);
+    fake::break_flash_of("nvs");
+    EXPECT_EQ(ota::boot_factory(), ESP_OK);
+    EXPECT_TRUE(!ota::last_update().went_back);
+  });
+}
+
+// Whoever pushes need not ask what became of the last one first.
+HOST_TEST(device_counts_a_trial_nobody_asked_about) {
+  device_running("1.0.0");
+  for (unsigned i = 0; i < ota::kUpdateTrials; ++i) {
+    fake::boot([] { push_and_restart(fake::image("2.0.0")); });
+    EXPECT_EQ(fake::boot([] {}).version, "2.0.0");
+  }
+  fake::boot([] { EXPECT_TRUE(push(std::vector<std::uint8_t>(5000, 0xE9)) != ESP_OK); });
+  fake::boot([] {
+    ota::PushUpdate abandoned;
+    const std::vector<std::uint8_t> next = fake::image("2.0.1");
+    EXPECT_EQ(abandoned.begin(next.size()), ESP_OK);
+    EXPECT_EQ(abandoned.write(next.data(), 2000), ESP_OK);
+  });
+  fake::boot([] {
+    EXPECT_TRUE(ota::last_update().rejected);
+    EXPECT_EQ(ota::last_update().version, "2.0.0");
+  });
+}
+
+// An older or a newer Molt may have left something else there.
+HOST_TEST(device_ignores_a_record_it_does_not_know) {
+  const std::function<void(std::vector<std::uint8_t>&)> changes[] = {
+      [](std::vector<std::uint8_t>& bytes) { ++bytes[0]; },  // the format
+      [](std::vector<std::uint8_t>& bytes) { bytes.pop_back(); },
+      [](std::vector<std::uint8_t>& bytes) { bytes.push_back(0); },
+  };
+  for (const auto& change : changes) {
+    device_running("1.0.0");
+    fake::boot([] { push_and_restart(fake::image("2.0.0")); });
+    fake::boot([] { ota::rollback_and_reboot(); });
+    fake::boot([] { EXPECT_TRUE(ota::last_update().rejected); });
+    change_record(change);
+    fake::boot([] {
+      EXPECT_TRUE(!ota::last_update().went_back);
+      push_and_restart(fake::image("2.0.1"));
+    });
+    fake::boot([] { ota::rollback_and_reboot(); });
+    fake::boot([] { EXPECT_EQ(ota::last_update().version, "2.0.1"); });
+  }
+}
+
+// The update that waits for the restart may only be erased after it was taken back:
+// its boot record would start whatever is in the slot by then.
+HOST_TEST(device_writes_nothing_when_the_way_back_cannot_be_secured) {
+  device_running("1.0.0");
+  fake::boot([] {
+    EXPECT_EQ(push(fake::image("2.0.0")), ESP_OK);
+    fake::break_flash_of("otadata");
+    ota::PushUpdate update;
+    const std::vector<std::uint8_t> next = fake::image("2.0.1");
+    EXPECT_EQ(update.begin(next.size()), ESP_OK);
+    EXPECT_TRUE(update.write(next.data(), 2000) != ESP_OK);
+  });
+  EXPECT_EQ(fake::version_in("ota_1"), "2.0.0");
+  EXPECT_EQ(fake::boot(confirm).version, "2.0.0");
+}
+
+// Asked for before the restart, factory stays what the next update goes back to.
+HOST_TEST(device_goes_to_factory_as_asked_although_an_update_was_begun) {
+  for (const bool armed : {false, true}) {
+    device_running("1.0.0");
+    fake::boot([&] {
+      EXPECT_EQ(ota::boot_factory(), ESP_OK);
+      std::vector<std::uint8_t> next = fake::image("2.0.0");
+      if (!armed) next[3000] ^= 1;
+      EXPECT_EQ(push(next) == ESP_OK, armed);
+    });
+    if (armed) EXPECT_EQ(fake::boot([] {}).version, "2.0.0");
+    EXPECT_EQ(fake::boot([] {}).slot, "factory");
+  }
 }

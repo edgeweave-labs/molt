@@ -146,7 +146,21 @@ ota::PullResult pull(const std::vector<std::uint8_t>& image, std::size_t arrives
   return ota::pull_from_url("https://fw.example/app.bin");
 }
 
-enum class Trial { Reset, GivesUp };
+// What the guard in README does at the end of the trial.
+void guard(bool renders, bool has_network) {
+  bool readable = false;
+  if (!ota::pending_verify(readable)) return;
+  switch (ota::rollback_decision(readable, true, renders, has_network)) {
+    case ota::RollbackDecision::MarkValid: EXPECT_EQ(ota::mark_valid(), ESP_OK); break;
+    case ota::RollbackDecision::Rollback:
+      if (renders) esp_restart();
+      ota::rollback_and_reboot();
+      break;
+    case ota::RollbackDecision::None: break;
+  }
+}
+
+enum class Trial { Reset, GivesUp, NoNetwork, Blank };
 
 // How often the image starts in `boots` rounds.
 int starts(const std::string& release, const std::string& image_version, Trial trial, int boots = 12) {
@@ -155,6 +169,8 @@ int starts(const std::string& release, const std::string& image_version, Trial t
     const fake::Boot boot = fake::boot([&] {
       if (ota::PushUpdate::status().pending) {
         if (trial == Trial::GivesUp) ota::rollback_and_reboot();
+        if (trial == Trial::NoNetwork) guard(true, false);
+        if (trial == Trial::Blank) guard(false, true);
         return;
       }
       if (!offered(release)) return;
@@ -181,8 +197,8 @@ HOST_TEST(device_does_not_install_a_release_again_that_gave_up_on_itself) {
   new_factory_device();
   EXPECT_EQ(starts("2.0.0+b7", "2.0.0", Trial::GivesUp), 1);
   fake::boot([] {
-    EXPECT_EQ(ota::rejected_version(), "2.0.0");
-    EXPECT_TRUE(ota::PushUpdate::status().rejected);
+    EXPECT_EQ(ota::last_update().version, "2.0.0");
+    EXPECT_TRUE(ota::PushUpdate::status().last_update.rejected);
     EXPECT_TRUE(!offered("2.0.0"));
     EXPECT_TRUE(offered("2.0.1"));
   });
@@ -196,7 +212,7 @@ HOST_TEST(device_tries_a_release_three_times_when_no_verdict_comes) {
     EXPECT_EQ(starts("2.0.0", image, Trial::Reset), static_cast<int>(ota::kUpdateTrials));
     fake::boot([] {
       EXPECT_TRUE(!offered("2.0.0"));
-      EXPECT_TRUE(ota::PushUpdate::status().rejected);
+      EXPECT_TRUE(ota::PushUpdate::status().last_update.rejected);
     });
   }
 }
@@ -205,16 +221,35 @@ HOST_TEST(device_keeps_a_release_whose_first_trial_the_power_ended) {
   new_factory_device();
   EXPECT_EQ(starts("2.0.0", "2.0.0", Trial::Reset, 2), 1);
   fake::boot([] {
-    EXPECT_TRUE(ota::PushUpdate::status().went_back);
-    EXPECT_TRUE(!ota::PushUpdate::status().rejected);
+    EXPECT_TRUE(ota::PushUpdate::status().last_update.went_back);
+    EXPECT_TRUE(!ota::PushUpdate::status().last_update.rejected);
     EXPECT_TRUE(offered("2.0.0"));
     EXPECT_TRUE(pull(fake::image("2.0.0")) == ota::PullResult::Armed);
   });
   fake::boot([] { EXPECT_EQ(ota::mark_valid(), ESP_OK); });
   EXPECT_EQ(fake::boot([] {
-    EXPECT_TRUE(!ota::PushUpdate::status().went_back);
-    EXPECT_TRUE(!ota::PushUpdate::status().rejected);
+    EXPECT_TRUE(!ota::PushUpdate::status().last_update.went_back);
+    EXPECT_TRUE(!ota::PushUpdate::status().last_update.rejected);
   }).version, "2.0.0");
+}
+
+// An access point that restarts at the wrong minute costs one of the three trials,
+// not the release. An image that shows nothing has only itself to blame.
+HOST_TEST(device_guard_does_not_condemn_a_release_for_a_missing_network) {
+  new_factory_device();
+  EXPECT_EQ(starts("2.0.0", "2.0.0", Trial::NoNetwork, 2), 1);
+  fake::boot([] {
+    EXPECT_TRUE(ota::last_update().went_back);
+    EXPECT_TRUE(offered("2.0.0"));
+    EXPECT_TRUE(pull(fake::image("2.0.0")) == ota::PullResult::Armed);
+  });
+  fake::boot([] { guard(true, true); });
+  EXPECT_EQ(fake::boot([] {}).version, "2.0.0");
+
+  new_factory_device();
+  EXPECT_EQ(starts("2.0.0", "2.0.0", Trial::NoNetwork), static_cast<int>(ota::kUpdateTrials));
+  new_factory_device();
+  EXPECT_EQ(starts("2.0.0", "2.0.0", Trial::Blank), 1);
 }
 
 // The factory image has no boot record, so the one of the rejected image stays
@@ -232,7 +267,7 @@ HOST_TEST(device_offers_the_next_release_again_after_its_download_broke_off) {
     fake::boot([] {
       EXPECT_TRUE(!offered("2.0.0"));
       EXPECT_TRUE(offered("2.0.1"));
-      EXPECT_EQ(ota::rejected_version(), "2.0.0");
+      EXPECT_EQ(ota::last_update().version, "2.0.0");
     });
   };
   for (const std::function<void()>& mishap : {std::function<void()>(broken_off), std::function<void()>(damaged)}) {
@@ -254,7 +289,7 @@ HOST_TEST(device_counts_the_trials_of_each_build_by_itself) {
   new_factory_device();
   for (int build = 0; build < 5; ++build) {
     EXPECT_EQ(fake::boot([&] {
-      EXPECT_TRUE(!ota::PushUpdate::status().rejected);
+      EXPECT_TRUE(!ota::PushUpdate::status().last_update.rejected);
       EXPECT_TRUE(pull(fake::image("2.0.0", 4096, build)) == ota::PullResult::Armed);
     }).version, "1.0.0");
     EXPECT_EQ(fake::boot([] {}).version, "2.0.0");
@@ -274,7 +309,7 @@ HOST_TEST(device_without_a_usable_nvs_withholds_nothing) {
   for (int round = 0; round < 4; ++round) {
     fake::boot([] {
       fake::break_flash_of("nvs");
-      EXPECT_TRUE(!ota::PushUpdate::status().rejected);
+      EXPECT_TRUE(!ota::PushUpdate::status().last_update.rejected);
       EXPECT_TRUE(pull(fake::image("2.0.1")) == ota::PullResult::Armed);
     });
     EXPECT_EQ(fake::boot([] {}).version, "2.0.1");
@@ -368,7 +403,8 @@ HOST_TEST(device_is_offered_the_release_after_a_rejected_candidate) {
     EXPECT_EQ(fake::boot([] { ota::rollback_and_reboot(); }).version, rejected);
     // A boot is a process of its own; how it ends is what it can tell.
     return fake::boot([&] {
-      EXPECT_EQ(ota::rejected_version(), rejected);
+      EXPECT_TRUE(ota::last_update().rejected);
+      EXPECT_EQ(ota::last_update().version, rejected);
       if (offered(released)) esp_restart();
     }).end == fake::End::Restarted;
   };

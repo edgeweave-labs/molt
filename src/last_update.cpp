@@ -10,6 +10,7 @@
 #include <mutex>
 #include <type_traits>
 
+#include "boot_records.hpp"
 #include "molt/ota.hpp"
 
 namespace ota {
@@ -36,7 +37,20 @@ static_assert(sizeof(Record) == 72 && std::is_trivially_copyable<Record>::value,
 
 std::mutex g_mutex;  // the status is asked for on any task
 
+// What could not be stored. Until the next reset it stands in for what is in NVS:
+// a question would otherwise find the same thing to write every time, and NVS that
+// is nearly full erases a sector at each attempt.
+struct Unstored {
+  bool any = false;
+  bool nothing = false;  // the record was to be erased
+  Record record;
+} g_unstored;
+
 bool load(Record& record) {
+  if (g_unstored.any) {
+    record = g_unstored.record;
+    return !g_unstored.nothing;
+  }
   nvs_handle_t handle;
   esp_err_t result = nvs_open(kNamespace, NVS_READONLY, &handle);
   if (result == ESP_OK) {
@@ -62,7 +76,10 @@ void store(const Record* record) {
     if (result == ESP_OK) result = nvs_commit(handle);
     nvs_close(handle);
   }
+  g_unstored.any = result != ESP_OK;
   if (result != ESP_OK) {
+    g_unstored.nothing = record == nullptr;
+    g_unstored.record = record != nullptr ? *record : Record{};
     ESP_LOGW(kTag, "cannot remember what became of the update: %s; a rejected one may be offered again",
              esp_err_to_name(result));
   }
@@ -97,10 +114,13 @@ bool trial_has_ended(const Record& record) {
   const esp_partition_t* slot = esp_partition_find_first(ESP_PARTITION_TYPE_APP, subtype, nullptr);
   if (slot == nullptr || running == nullptr || slot == running) return false;
   esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
-  if (esp_ota_get_state_partition(slot, &state) != ESP_OK) return false;
-  // Pending, in a slot that is not running: started, but it could not be loaded.
-  if (state != ESP_OTA_IMG_ABORTED && state != ESP_OTA_IMG_INVALID &&
-      state != ESP_OTA_IMG_PENDING_VERIFY) {
+  if (esp_ota_get_state_partition(slot, &state) == ESP_OK) {
+    // Pending, in a slot that is not running: started, but it could not be loaded.
+    if (state != ESP_OTA_IMG_ABORTED && state != ESP_OTA_IMG_INVALID &&
+        state != ESP_OTA_IMG_PENDING_VERIFY) {
+      return false;
+    }
+  } else if (!has_lost_its_record(slot)) {
     return false;
   }
   // Another image there, or none that can be read: then this record may be out of
@@ -161,23 +181,12 @@ LastUpdate last_update() {
   LastUpdate last;
   Record record = {};
   if (!load_settled(record) || record.armed != 0) return last;
-  // Written by the image that still runs: it could not go back.
-  const esp_partition_t* running = esp_ota_get_running_partition();
-  if (running != nullptr && record.slot == running->subtype &&
-      is_image(record, *esp_app_get_description())) {
-    return last;
-  }
+  // It runs: it could not go back, or somebody installed it by cable.
+  if (is_image(record, *esp_app_get_description())) return last;
   last.went_back = true;
   last.rejected = record.given_up != 0 || record.failed_starts >= kUpdateTrials;
   last.version.assign(record.version, strnlen(record.version, sizeof(record.version)));
   return last;
-}
-
-bool update_was_rejected() { return last_update().rejected; }
-
-std::string rejected_version() {
-  LastUpdate last = last_update();
-  return last.rejected ? std::move(last.version) : std::string();
 }
 
 }  // namespace ota

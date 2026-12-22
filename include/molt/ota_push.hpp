@@ -7,6 +7,7 @@
 
 #include <esp_err.h>
 
+#include "molt/ota.hpp"
 #include "molt/ota_push_decision.hpp"
 #include "molt/ota_session.hpp"
 
@@ -66,11 +67,10 @@ class PushUpdate {
     // next to it can tell "the image I think I flashed" from "the image that
     // is actually running". Empty when it cannot be determined.
     std::string image;
-    // The last update did not stay (ota::last_update): it was started, not
-    // confirmed, and the device is back at the image before it. That alone may
-    // have been a power cut; `rejected` says it is not to be tried again.
-    bool went_back = false;
-    bool rejected = false;
+    // What became of the last update, if it did not stay. `last_update.went_back`
+    // answers "was it undone?"; that alone may have been a power cut.
+    // `last_update.rejected` answers "is it pointless to send it again?".
+    LastUpdate last_update;
   };
   static Status status();
 
@@ -79,7 +79,7 @@ class PushUpdate {
   // pushed update, after it first reached the sender and was accepted.
   // Harmless in the steady state. Same result as ota::mark_valid(): unless it is
   // ESP_OK the next reset undoes the update, so report that, not success.
-  [[nodiscard]] static esp_err_t confirm();
+  [[nodiscard("unless this is ESP_OK the next reset undoes the update")]] static esp_err_t confirm();
 
   // Logs the slot layout, one line saying which slot is running (with its
   // image version and whether it is still pending confirmation), and what became of

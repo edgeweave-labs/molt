@@ -67,6 +67,15 @@ bool has_usable_record(const esp_partition_t* slot) {
   return false;
 }
 
+bool has_lost_its_record(const esp_partition_t* slot) {
+  Records records;
+  if (!read(records)) return false;
+  for (const esp_ota_select_entry_t& entry : records.entry) {
+    if (entry.crc == bootloader_common_ota_select_crc(&entry) && names(entry, slot)) return false;
+  }
+  return true;
+}
+
 // Arming an update overwrites the record that is not current. That must never be
 // the running image's, and an old record must not be left to vouch for the new
 // image. Both are settled by making the running image's record the current one

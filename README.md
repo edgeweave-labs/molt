@@ -89,8 +89,10 @@ your project), by its three numbers. So:
   offered an update, and the check says that instead of "Up to date".
 - A device on `2.0.0-rc1` is not offered `2.0.0`, for the numbers are the same.
   Install the final release by hand there, or give it a number of its own.
-- Build the image with the version it is released under. What `git describe` or a
-  build number adds (`2.0.0-dirty`, `2.0.0+b7`) does no harm.
+- Build the image with the version it is released under. A changed tree or build
+  metadata (`2.0.0-dirty`, `2.0.0+b7`, `2.0.0-0-g1234abc`) does no harm. Any other
+  difference does when the image turns out to be bad: see the known limits
+  [below](#when-an-update-does-not-stay).
 
 A complete project that compiles every part of Molt is in
 `examples/component-smoke`:
@@ -149,11 +151,17 @@ void rollback_guard(void*) {
   bool readable = false;
   if (ota::pending_verify(readable)) {
     vTaskDelay(pdMS_TO_TICKS(60'000));   // longer than a slow join of your network
-    switch (ota::rollback_decision(readable, true, renders_something(), has_network())) {
+    const bool renders = renders_something();
+    switch (ota::rollback_decision(readable, true, renders, has_network())) {
       case ota::RollbackDecision::MarkValid:
         if (ota::mark_valid() != ESP_OK) { /* not kept: say so, try again */ }
         break;
-      case ota::RollbackDecision::Rollback: ota::rollback_and_reboot(); break;
+      case ota::RollbackDecision::Rollback:
+        // Works, but has no network: that may be the access point's fault. A plain
+        // restart goes back too, and the release gets another try (three in all).
+        if (renders) esp_restart();
+        ota::rollback_and_reboot();        // the image's own fault: never offered again
+        break;
       case ota::RollbackDecision::None:     break;
     }
   }
@@ -168,7 +176,9 @@ cause, goes back to the previous image. An unattended device would now find
 the same release on the server, install it and go back again, for ever. So the
 update checks stop offering a release that this device has **rejected**:
 
-- at once, when the image gave up on itself (`ota::rollback_and_reboot`);
+- at once, when the image gave up on itself (`ota::rollback_and_reboot`). So call
+  that only for a fault of the image, and restart plainly for anything that may
+  pass, such as a network that is down;
 - when it was started three times (`ota::kUpdateTrials`) and never confirmed. A
   single reset says nothing about the image: somebody may have pulled the plug
   during the minute it was on trial. It is then offered, and installed, again.
@@ -181,17 +191,32 @@ a `pull_from_url` or `start_pull` of your own installs whatever you pass it.
 
 What is remembered is the image itself, its version and the digest of its build,
 in NVS (namespace `molt`, one blob of 72 bytes). It is written when an update is
-armed, when a trial has ended and when an update is confirmed, never in between.
+armed, when a trial has ended and when an update is confirmed. Asking writes at most
+once after a reset; when there is no room, the answer is kept in RAM until the next.
 
-- If NVS was not started, is full or was erased (a factory reset), nothing counts
-  as rejected, and the release is offered once more. That is the lesser evil: the
-  other way round, a good release would never arrive.
+- Call `nvs_flash_init()` before anything of Molt, `PushUpdate::report_boot()`
+  included. Where NVS was not started, or has no room for the record, nothing counts
+  as rejected: a release that fails is offered at every check, and an unattended
+  device installs it every time. After NVS was erased (a factory reset) that
+  happens once more. This is the lesser evil: the other way round, a good release
+  would never arrive.
 - Both images must use the same NVS partition, as they do anyway. An image built
   with an older Molt ignores the record.
 - The server only gives a name, so a repaired image needs a new version: a second
   `2.0.0` is not offered to a device that rejected the first. An image has room
   for 31 characters of its version; releases that differ only after that count as
   the same one.
+
+Known limits. In both, an unattended device installs a bad release and goes back, over
+and over, until a good one is published:
+
+- The version inside the image is not the one it is released under. Molt remembers
+  the image and is offered a name, so it cannot tell that they belong together:
+  released as `2.0.0`, and built as `2.0.0.17`, `2.0.0-rc1` (a candidate released
+  without another build), `2.0.0-5-g1234abc` or a bare commit hash.
+- A device follows two sources, or one that switches between two releases, and both
+  releases are bad. Only the last update is remembered, so each makes the device
+  forget the other.
 
 With `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` set, an update cannot start until
 the running image has been confirmed (`ota::mark_valid`) — `pull_from_url`
@@ -223,7 +248,7 @@ push.begin(total_bytes);            // refusals decided before any byte arrives
 push.write(piece, piece_length);    // judged before the slot is erased
 push.finish();                      // validates, arms the new slot; you reboot
 push.abort();                       // safe at any point
-ota::PushUpdate::status();          // running slot name, image version, "still pending confirmation?", "did the last update go back?", "is it rejected?"
+ota::PushUpdate::status();          // running slot name, image version, "still pending confirmation?", "what became of the last update?"
 ota::PushUpdate::confirm();         // once the new image has proven itself
 ota::PushUpdate::report_boot();     // log the layout and the running slot/image at boot
 ```
@@ -243,9 +268,10 @@ new image has earned the right to stay. It returns an `esp_err_t`: unless that
 is `ESP_OK`, the next reset undoes the update, so tell the sender that and not
 that the update succeeded.
 
-A sender decides by itself what to push again. `status().went_back` tells it that the
-last update did not stay, and `status().rejected` that trying the same image again is
-not worth it; a push of it is accepted all the same.
+A sender decides by itself what to push again. `status().last_update.went_back` tells
+it that the last update did not stay, `status().last_update.version` which one that was,
+and `status().last_update.rejected` that sending the same image again is not worth it; a
+push of it is accepted all the same.
 
 ## Booting the factory image
 

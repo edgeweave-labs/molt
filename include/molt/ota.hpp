@@ -24,7 +24,7 @@ bool pending_verify(bool& readable);
 // Anything else means the rollback still stands: the next reset goes back to
 // the previous image, so do not report the update as kept. It may be called
 // again; until it answers ESP_OK the image counts as pending.
-[[nodiscard]] esp_err_t mark_valid();
+[[nodiscard("unless this is ESP_OK the next reset undoes the update")]] esp_err_t mark_valid();
 
 // Marks the running image bad and reboots into the previous one. Does not
 // return on success. Returns without doing anything when there is no image to go
@@ -65,8 +65,8 @@ inline constexpr unsigned kUpdateTrials = 3;
 
 // What became of the last update that was armed, when it did not stay.
 struct LastUpdate {
-  // It was started and not confirmed, or could not be loaded, and the device went
-  // back to the image before it.
+  // It was started and not confirmed, or could not be loaded, or the power went
+  // while it was being started, and the device is back at the image before it.
   bool went_back = false;
   // It is not to be installed again: it gave up on itself (rollback_and_reboot) or
   // went back kUpdateTrials times. The update checks (ota_source.hpp) do not offer
@@ -79,15 +79,14 @@ struct LastUpdate {
 // Reads the record Molt keeps in NVS (namespace "molt"), which names the image by
 // its version and build, not by its slot: a later download that breaks off
 // changes nothing here. The record goes when an update is confirmed and changes when
-// another one is armed. nvs_flash_init() must have been called; without it, or when
-// the record cannot be read or written, nothing counts as rejected.
+// another one is armed: only the last one is remembered. Nothing is reported while the
+// device runs that very image, wherever it came from. nvs_flash_init() must have been
+// called; without it, or when the record cannot be read or written, nothing counts
+// as rejected.
 //
-// Call it on a task whose stack is in internal RAM: it reads flash, and may write.
+// Call it on a task whose stack is in internal RAM: it reads flash, and writes
+// once after a trial has ended.
 LastUpdate last_update();
-
-// last_update().rejected, and the version if it is (else empty).
-bool update_was_rejected();
-std::string rejected_version();
 
 // Human-readable running-slot name ("factory", "ota_0", ...) for logs and for
 // whatever status surface a consumer has -- a display, a serial console, or

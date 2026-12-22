@@ -84,6 +84,7 @@ void rollback_and_reboot() {
   if (lost_boot_record()) {
     // Already undone: there is only the previous image's record left to boot by.
     ESP_LOGE(kTag, "image failed its verification window; going back");
+    record_given_up();
     esp_restart();
   }
   // The same boot record as in mark_valid: with an update armed, ESP-IDF would

@@ -53,7 +53,6 @@ extern "C" void app_main(void) {
 
   bool readable = false;
   (void)ota::pending_verify(readable);
-  (void)ota::update_was_rejected();
   (void)ota::last_update().went_back;
   (void)ota::running_slot_name();
   (void)ota::boot_factory();
@@ -74,7 +73,7 @@ extern "C" void app_main(void) {
   (void)push.active();
   (void)ota::PushUpdate::status().pending;
   (void)ota::PushUpdate::confirm();
-  (void)ota::rejected_version();
+  (void)ota::PushUpdate::status().last_update.rejected;
   (void)ota::update_error_message(ESP_FAIL, info.verdict);
   ota::PushUpdate::report_boot();
 

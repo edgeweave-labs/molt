@@ -407,6 +407,7 @@ HOST_TEST(device_does_not_call_a_replaced_update_rejected) {
   fake::boot([] {
     EXPECT_TRUE(!ota::PushUpdate::status().went_back);
     EXPECT_EQ(ota::last_update().version, "");
+    EXPECT_TRUE(esp_ota_get_last_invalid_partition() == nullptr);  // nor by IDF
   });
 }
 

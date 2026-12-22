@@ -116,6 +116,31 @@ add_executable(device_tests
     ${IDF_COMPONENTS}/app_update/esp_ota_ops.c
     ${CJSON_DIR}/cJSON.c
 )
+# NVS as ESP-IDF builds it for its own host tests.
+set(NVS_DIR ${IDF_COMPONENTS}/nvs_flash)
+add_library(nvs STATIC
+    ${NVS_DIR}/src/nvs_api.cpp
+    ${NVS_DIR}/src/nvs_handle_locked.cpp
+    ${NVS_DIR}/src/nvs_handle_simple.cpp
+    ${NVS_DIR}/src/nvs_item_hash_list.cpp
+    ${NVS_DIR}/src/nvs_page.cpp
+    ${NVS_DIR}/src/nvs_pagemanager.cpp
+    ${NVS_DIR}/src/nvs_partition.cpp
+    ${NVS_DIR}/src/nvs_partition_lookup.cpp
+    ${NVS_DIR}/src/nvs_partition_manager.cpp
+    ${NVS_DIR}/src/nvs_platform.cpp
+    ${NVS_DIR}/src/nvs_storage.cpp
+    ${NVS_DIR}/src/nvs_types.cpp
+)
+target_compile_definitions(nvs PRIVATE LINUX_TARGET ESP_PLATFORM)
+target_include_directories(nvs PUBLIC ${NVS_DIR}/include PRIVATE
+    idf
+    ${NVS_DIR}/private_include
+    ${NVS_DIR}/src
+    ${IDF_COMPONENTS}/esp_common/include
+    ${IDF_COMPONENTS}/esp_partition/include
+    ${IDF_COMPONENTS}/esp_rom/include
+)
 target_include_directories(device_tests PRIVATE
     ../../include
     idf
@@ -127,7 +152,11 @@ target_include_directories(device_tests PRIVATE
     ${IDF_COMPONENTS}/esp_common/include
     ${IDF_COMPONENTS}/esp_partition/include
 )
-target_link_libraries(device_tests PRIVATE Threads::Threads)
+# Encrypted NVS is not compiled (it needs mbedTLS); nothing calls it, so what
+# refers to it goes too.
+target_compile_options(nvs PRIVATE -ffunction-sections)
+target_link_options(device_tests PRIVATE -Wl,--gc-sections)
+target_link_libraries(device_tests PRIVATE nvs Threads::Threads)
 set_source_files_properties(
     test_device_update.cpp test_device_http.cpp test_device_confirm.cpp
     test_device_log.cpp fake_device.cpp fake_http.cpp fake_rtos.cpp

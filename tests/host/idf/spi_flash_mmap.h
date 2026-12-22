@@ -8,3 +8,4 @@ size_t spi_flash_cache2phys(const void* cached);
 #ifdef __cplusplus
 }
 #endif
+#define ESP_ERR_FLASH_OP_FAIL (ESP_ERR_FLASH_BASE + 1)  // spi_flash_mmap.h gets it from esp_flash_err.h

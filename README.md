@@ -259,8 +259,9 @@ Serialising the result for a transport is the consumer's job.
 ## Development
 
 Run the host checks, which need CMake, a C++17 compiler and the source of
-ESP-IDF (for its cJSON and its `esp_ota_ops.c`; `IDF_PATH` says where it is).
-They run whole updates, with the power cut at every single flash operation:
+ESP-IDF (for its cJSON, `esp_ota_ops.c` and NVS; `IDF_PATH` says where it is).
+They run whole updates, with the power cut before and in the middle of every
+single flash operation:
 
 ```sh
 . /path/to/esp-idf/export.sh

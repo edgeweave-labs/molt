@@ -112,6 +112,46 @@ HOST_TEST(device_confirm_says_so_when_the_image_could_not_be_marked_valid) {
   EXPECT_EQ(fake::boot([] {}).version, "2.0.0");
 }
 
+// The same, but the record was erased before the write failed: nothing says
+// "pending" any more, and the next reset goes to the previous image.
+HOST_TEST(device_confirm_that_lost_the_boot_record_is_not_a_success) {
+  for (int cut = 0;; ++cut) {
+    device_running("1.0.0");
+    fake::boot([] { push_and_restart(fake::image("2.0.0")); });
+    const fake::Boot confirming = fake::boot([] {
+      fake::break_writes_to("otadata");
+      EXPECT_TRUE(ota::PushUpdate::confirm() != ESP_OK);
+      EXPECT_TRUE(ota::PushUpdate::confirm() != ESP_OK);
+      EXPECT_TRUE(ota::PushUpdate::status().pending);
+      fake::break_flash(false);
+      // Not confirmed yet: as for any such image, no update may start, and it
+      // would take the place of the image to go back to.
+      EXPECT_EQ(push(fake::image("3.0.0")), ESP_ERR_OTA_ROLLBACK_INVALID_STATE);
+      EXPECT_EQ(ota::PushUpdate::confirm(), ESP_OK);
+      EXPECT_TRUE(!ota::PushUpdate::status().pending);
+    }, cut);
+    if (confirming.end == fake::End::Returned) {
+      EXPECT_EQ(fake::boot([] {}).version, "2.0.0");
+      EXPECT_EQ(fake::boot([] {}).version, "2.0.0");
+      if (cut > 0) break;
+      continue;
+    }
+    const std::string version = fake::boot([] {}).version;
+    EXPECT_TRUE(version == "1.0.0" || version == "2.0.0");
+  }
+}
+
+HOST_TEST(device_rolls_back_an_image_whose_boot_record_is_lost) {
+  device_running("1.0.0");
+  fake::boot([] { push_and_restart(fake::image("2.0.0")); });
+  EXPECT_TRUE(fake::boot([] {
+    fake::break_writes_to("otadata");
+    EXPECT_TRUE(ota::mark_valid() != ESP_OK);
+    ota::rollback_and_reboot();
+  }).end == fake::End::Restarted);
+  EXPECT_EQ(fake::boot([] {}).version, "1.0.0");
+}
+
 HOST_TEST(device_confirm_has_nothing_to_do_on_an_image_that_is_not_pending) {
   fake::new_device(kSlot, kSlot);
   fake::flash("factory", fake::image("factory"));
@@ -166,6 +206,43 @@ HOST_TEST(device_keeps_its_way_back_when_updated_right_after_a_failed_start) {
   EXPECT_EQ(fake::boot([] { push_and_restart(fake::image("2.0.1")); }).version, "1.0.0");
   EXPECT_EQ(fake::boot([] {}).version, "2.0.1");  // never confirmed
   EXPECT_EQ(fake::boot([] {}).version, "1.0.0");
+}
+
+// With three slots the update may go to neither of the two: the broken image's
+// record must then stay, or an old confirmed one would vouch for the new image.
+HOST_TEST(device_rolls_back_an_unconfirmed_image_in_a_table_of_three_slots) {
+  fake::new_device({{"otadata", ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, 0x2000},
+                    {"ota_0", ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, kSlot},
+                    {"ota_1", ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_1, kSlot},
+                    {"ota_2", ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_2, kSlot}});
+  fake::flash("ota_0", fake::image("0.9.0"));
+  fake::boot([] { push_and_restart(fake::image("1.0.0")); });
+  fake::boot([] {
+    confirm();
+    push_and_restart(fake::image("1.1.0"));
+  });
+  EXPECT_EQ(fake::boot([] {
+    confirm();
+    push_and_restart(fake::image("2.0.0"));
+  }).slot, "ota_2");
+  fake::flash("ota_0", {0xE9, 0, 0, 0});
+  EXPECT_EQ(fake::boot([] { push_and_restart(fake::image("2.1.0")); }).slot, "ota_1");
+  EXPECT_EQ(fake::boot([] {}).version, "2.1.0");  // never confirmed
+  EXPECT_TRUE(fake::boot([] {}).version != "2.1.0");
+}
+
+// Replaced before it ever ran is not the same as tried and given up on.
+HOST_TEST(device_does_not_call_a_replaced_update_rejected) {
+  device_running("1.0.0");
+  fake::boot([] {
+    EXPECT_EQ(push(fake::image("2.0.0")), ESP_OK);
+    fake::break_flash_of("ota_1");
+    EXPECT_TRUE(push(fake::image("2.0.1")) != ESP_OK);
+  });
+  fake::boot([] {
+    EXPECT_TRUE(!ota::PushUpdate::status().rejected);
+    EXPECT_EQ(ota::rejected_version(), "");
+  });
 }
 
 HOST_TEST(device_allows_one_writer_at_a_time_whoever_it_is) {

@@ -244,6 +244,16 @@ HOST_TEST(ota_prefix_holds_an_upload_that_ends_inside_the_header) {
   EXPECT_EQ(static_cast<int>(inspector.buffered()), 40);
 }
 
+HOST_TEST(version_names_the_same_release_only_with_the_same_suffix) {
+  EXPECT_TRUE(ota::same_release("v1.2", " 1.2.0\n"));
+  EXPECT_TRUE(ota::same_release("2.0.0-rc1", "v2.0.0-rc1"));
+  EXPECT_TRUE(ota::same_release("1.2.3.4", "1.2.3.4"));
+  EXPECT_TRUE(!ota::same_release("2.0.0-rc1", "2.0.0"));
+  EXPECT_TRUE(!ota::same_release("2.0.0-rc1", "2.0.0-rc2"));
+  EXPECT_TRUE(!ota::same_release("1.2.3.4", "1.2.3.5"));
+  EXPECT_TRUE(!ota::same_release("1.2.3", "1.2.4"));
+}
+
 // The image validator deliberately does not gate on version, so this function
 // is the only thing preventing a periodic update check from reinstalling the
 // same firmware forever.

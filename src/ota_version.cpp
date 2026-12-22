@@ -50,9 +50,13 @@ bool is_version(const std::string& text) {
 
 }  // namespace
 
-int compare_versions(const std::string& a, const std::string& b) {
-  std::size_t ia = start_of_digits(a);
-  std::size_t ib = start_of_digits(b);
+namespace {
+
+// compare_versions, leaving the indices behind what was compared.
+int compare_components(const std::string& a, std::size_t& ia, const std::string& b,
+                       std::size_t& ib) {
+  ia = start_of_digits(a);
+  ib = start_of_digits(b);
   // Three passes: major.minor.patch. A fourth dotted component, if either
   // string has one, is left unread past this point and never enters the
   // comparison - see compare_versions's declaration in ota_version.hpp for
@@ -63,6 +67,26 @@ int compare_versions(const std::string& a, const std::string& b) {
     if (va != vb) return va < vb ? -1 : 1;
   }
   return 0;
+}
+
+std::string without_trailing_space(std::string text) {
+  while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.pop_back();
+  return text;
+}
+
+}  // namespace
+
+int compare_versions(const std::string& a, const std::string& b) {
+  std::size_t ia = 0;
+  std::size_t ib = 0;
+  return compare_components(a, ia, b, ib);
+}
+
+bool same_release(const std::string& a, const std::string& b) {
+  std::size_t ia = 0;
+  std::size_t ib = 0;
+  return compare_components(a, ia, b, ib) == 0 &&
+         without_trailing_space(a.substr(ia)) == without_trailing_space(b.substr(ib));
 }
 
 bool is_newer(const std::string& candidate, const std::string& running) {

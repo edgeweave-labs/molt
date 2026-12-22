@@ -39,4 +39,9 @@ int compare_versions(const std::string& a, const std::string& b);
 // this.
 bool is_newer(const std::string& candidate, const std::string& running);
 
+// True when both name the same release: equal in compare_versions, and with the
+// same text after it. "v1.2" and "1.2.0" are, "2.0.0-rc1" and "2.0.0" are not,
+// nor are "1.2.3.4" and "1.2.3.5".
+bool same_release(const std::string& a, const std::string& b);
+
 }  // namespace ota

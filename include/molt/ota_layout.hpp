@@ -56,6 +56,13 @@ constexpr SlotLayout classify_slots(bool has_factory, int ota_slot_count,
   return layout;
 }
 
+// Whether a length a server announced fits an address on the device. Narrowed to
+// the device's 32-bit size_t, a longer one would look like some small, acceptable
+// size. -1, "not announced", is fine.
+constexpr bool length_fits_device(long long announced) {
+  return announced <= 0xFFFFFFFFLL;
+}
+
 // Reads the running device's table. Cheap enough to call at startup and log.
 SlotLayout slot_layout();
 

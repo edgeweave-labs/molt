@@ -5,12 +5,25 @@
 #include <esp_partition.h>
 #include <esp_system.h>
 
+#include <atomic>
 #include <cstring>
 
 namespace ota {
 namespace {
 
 constexpr char kTag[] = "ota";
+
+// Set from before ESP-IDF rewrites the running image's boot record until that
+// has worked. It erases the record first: when the write then fails there is no
+// record left to say "pending", and the next reset goes back all the same.
+std::atomic<bool> g_confirm_unfinished{false};
+
+// The running image is unconfirmed and its boot record is gone (see above).
+bool lost_boot_record() {
+  esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+  return g_confirm_unfinished &&
+         esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK;
+}
 
 }  // namespace
 
@@ -22,6 +35,10 @@ bool pending_verify(bool& readable) {
   }
   esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
   if (esp_ota_get_state_partition(running, &state) != ESP_OK) {
+    if (lost_boot_record()) {
+      readable = true;
+      return true;
+    }
     // The factory partition has no otadata entry of its own, so this is the
     // normal answer on a factory boot rather than a fault. Either way the
     // guard must stay inert, which is what readable=false asks for.
@@ -46,8 +63,16 @@ esp_err_t mark_valid() {
     }
     return ESP_OK;
   }
-  const esp_err_t result = esp_ota_mark_app_valid_cancel_rollback();
+  // A record lost to an earlier attempt is written anew first, as for an image
+  // about to boot for the first time. ESP-IDF puts it in the place that is not
+  // the previous image's, which stays the way back until the image is confirmed.
+  esp_err_t result = lost_boot_record()
+                         ? esp_ota_set_boot_partition(esp_ota_get_running_partition())
+                         : ESP_OK;
+  g_confirm_unfinished = true;
+  if (result == ESP_OK) result = esp_ota_mark_app_valid_cancel_rollback();
   if (result == ESP_OK) {
+    g_confirm_unfinished = false;
     ESP_LOGI(kTag, "image marked valid; rollback cancelled");
   } else {
     ESP_LOGE(kTag, "marking image valid failed: %s", esp_err_to_name(result));
@@ -56,6 +81,11 @@ esp_err_t mark_valid() {
 }
 
 void rollback_and_reboot() {
+  if (lost_boot_record()) {
+    // Already undone: there is only the previous image's record left to boot by.
+    ESP_LOGE(kTag, "image failed its verification window; going back");
+    esp_restart();
+  }
   // The same boot record as in mark_valid: with an update armed, ESP-IDF would
   // reject the new image, not the running one.
   if (esp_ota_get_boot_partition() != esp_ota_get_running_partition()) {

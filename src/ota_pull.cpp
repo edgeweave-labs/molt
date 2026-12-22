@@ -12,6 +12,7 @@
 #include <memory>
 
 #include "molt/ota_http.hpp"
+#include "molt/ota_layout.hpp"
 #include "molt/ota_session.hpp"
 
 namespace ota {
@@ -81,9 +82,7 @@ PullResult pull_from_url(const std::string& url) {
 
   // A chunked response reports -1. That is workable - Session simply shows
   // WORKING instead of a percentage - so it is not treated as a failure.
-  if (content_length > static_cast<int64_t>(UINT32_MAX)) {
-    // More than an address on this device can hold; narrowed, it would look
-    // like some small, acceptable size.
+  if (!length_fits_device(content_length)) {
     report_failure(update_error_message(ESP_ERR_INVALID_SIZE, ImageVerdict::Ok));
     return PullResult::ImageRejected;
   }

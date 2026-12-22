@@ -3,6 +3,7 @@
 #include "test_support.hpp"
 
 #include <esp_http_client.h>
+#include <esp_system.h>
 
 #include "molt/ota.hpp"
 #include "molt/ota_http.hpp"
@@ -203,6 +204,29 @@ HOST_TEST(device_pull_refuses_a_download_that_was_cut_short) {
     EXPECT_TRUE(ota::pull_from_url("https://fw.example/app.bin") == ota::PullResult::TransportFailed);
   });
   EXPECT_EQ(fake::boot([] {}).version, "1.0.0");
+}
+
+// A release candidate that failed says nothing about the release, nor one build
+// about the next.
+HOST_TEST(device_is_offered_the_release_after_a_rejected_candidate) {
+  const auto offered_after = [](const std::string& rejected, const std::string& released) {
+    on_device([&] {
+      fake::web({{"https://fw.example/app.bin", {200, "", text(fake::image(rejected))}}});
+      EXPECT_TRUE(ota::pull_from_url("https://fw.example/app.bin") == ota::PullResult::Armed);
+    });
+    EXPECT_EQ(fake::boot([] {}).version, rejected);  // never confirmed
+    // A boot is a process of its own; how it ends is what it can tell.
+    return fake::boot([&] {
+      EXPECT_EQ(ota::rejected_version(), rejected);
+      fake::web({{"https://fw.example/m.json",
+                  {200, "", R"({"version": ")" + released + R"(", "url": "https://fw.example/app.bin"})"}}});
+      if (ota::check_http_manifest("https://fw.example/m.json").update_available) esp_restart();
+    }).end == fake::End::Restarted;
+  };
+  EXPECT_TRUE(offered_after("2.0.0-rc1", "2.0.0"));
+  EXPECT_TRUE(offered_after("1.2.3.1", "1.2.3.2"));
+  EXPECT_TRUE(!offered_after("2.0.0", "v2.0.0"));
+  EXPECT_TRUE(!offered_after("1.2.0", "1.2"));
 }
 
 // On a 32-bit device 4 GiB + 1 MiB would become 1 MiB.

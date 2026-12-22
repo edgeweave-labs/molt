@@ -22,7 +22,8 @@ bool pending_verify(bool& readable);
 // marked, and also when it was not pending and there was nothing to do (so
 // calling it on every healthy boot, or after an update was armed, is harmless).
 // Anything else means the rollback still stands: the next reset goes back to
-// the previous image, so do not report the update as kept.
+// the previous image, so do not report the update as kept. It may be called
+// again; until it answers ESP_OK the image counts as pending.
 esp_err_t mark_valid();
 
 // Marks the running image bad and reboots into the previous one. Does not

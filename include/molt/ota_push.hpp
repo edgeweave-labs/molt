@@ -43,7 +43,8 @@ class PushUpdate {
   // Bytes in order. Session judges the image header from the first bytes,
   // before erasing; a wrong file, chip or project fails here with
   // ESP_ERR_INVALID_VERSION and nothing has been erased. ESP_ERR_INVALID_STATE:
-  // another feeder is writing.
+  // another feeder is writing. After an error, finish() or abort(): until then
+  // the slot stays claimed and no other update can start.
   esp_err_t write(const uint8_t* data, std::size_t length);
 
   // Finalises, validates and points the bootloader at the new slot; the caller

@@ -53,6 +53,7 @@ const esp_partition_t* g_running = nullptr;
 int g_power_cut_at = 0;
 bool g_broken = false;
 std::string g_broken_label;
+bool g_writes_only = false;
 
 bool broken(const esp_partition_t* part) {
   return g_broken && (g_broken_label.empty() || g_broken_label == part->label);
@@ -267,11 +268,18 @@ Boot boot(const std::function<void()>& app, int power_cut_at) {
 void break_flash(bool broken_now) {
   g_broken = broken_now;
   g_broken_label.clear();
+  g_writes_only = false;
 }
 
 void break_flash_of(const char* label) {
   g_broken = true;
   g_broken_label = label;
+  g_writes_only = false;
+}
+
+void break_writes_to(const char* label) {
+  break_flash_of(label);
+  g_writes_only = true;
 }
 
 }  // namespace fake
@@ -331,7 +339,7 @@ esp_err_t esp_partition_write(const esp_partition_t* part, size_t offset, const 
 esp_err_t esp_partition_erase_range(const esp_partition_t* part, size_t offset, size_t size) {
   if (!bounds(part, offset, size)) return ESP_ERR_INVALID_SIZE;
   if (offset % kSector != 0 || size % kSector != 0) return ESP_ERR_INVALID_ARG;
-  if (broken(part)) return ESP_FAIL;
+  if (broken(part) && !g_writes_only) return ESP_FAIL;
   for (size_t done = 0; done < size; done += kSector) {
     const bool cut = power_fails_now();
     std::memset(shared()->flash + part->address + offset + done, 0xff, cut ? kSector / 2 : kSector);

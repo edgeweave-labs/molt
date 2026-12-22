@@ -43,6 +43,13 @@ HOST_TEST(ota_layout_passes_the_observed_facts_through_unchanged) {
 
 // constexpr is not decoration here: a device that wants to reject an oversized
 // image at compile time against a known table should be able to.
+HOST_TEST(ota_layout_refuses_a_length_that_wraps_on_the_device) {
+  EXPECT_TRUE(ota::length_fits_device(-1));
+  EXPECT_TRUE(ota::length_fits_device(0xFFFFFFFFLL));
+  EXPECT_TRUE(!ota::length_fits_device(0x100000000LL));
+  EXPECT_TRUE(!ota::length_fits_device(0x100000000LL + 4096));
+}
+
 HOST_TEST(ota_layout_classification_is_a_constant_expression) {
   constexpr ota::SlotLayout layout = ota::classify_slots(true, 2, 0x200000);
   static_assert(layout.rollback_possible, "factory plus two slots can roll back");

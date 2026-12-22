@@ -2,6 +2,7 @@
 
 #include <atomic>
 
+#include "molt/ota.hpp"
 #include "molt/ota_quiesce.hpp"
 
 #include <esp_app_desc.h>
@@ -80,13 +81,14 @@ namespace {
 // not the running image's, the one overwritten would be, and with it goes the
 // only way back. That is so while an armed update waits for the restart, and
 // after the bootloader could not load an update and came back here by itself.
-// In both cases the other image is about to be erased anyway: take its record
-// out first, which leaves the running image's alone and makes it current again.
-void drop_record_of_other_image() {
+// When that other image is the one about to be erased (`target`; with two slots
+// it always is), take its record out first, which leaves the running image's
+// alone and makes it current again. With more slots it can be a third one, and
+// then the record overwritten is not the running image's either.
+void drop_record_of_other_image(const esp_partition_t* target) {
   const esp_partition_t* running = esp_ota_get_running_partition();
   const esp_partition_t* next = esp_ota_get_boot_partition();
-  if (next == nullptr || next == running ||
-      next->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) {
+  if (next == nullptr || next == running || next != target) {
     return;  // the usual case, or boot_factory() has left no record at all
   }
   ESP_LOGW(kTag, "this update takes the place of the one in slot %s", next->label);
@@ -96,7 +98,13 @@ void drop_record_of_other_image() {
   if (result != ESP_OK) {
     ESP_LOGW(kTag, "the running image has no boot record to go back to: %s",
              esp_err_to_name(result));
+    return;
   }
+  // That record now says "rejected", which is what the bootloader writes about an
+  // image it gave up on. This one was only replaced. esp_ota_begin() removes it
+  // too, but not without CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE, nor when the
+  // slot cannot be erased.
+  (void)esp_ota_invalidate_inactive_ota_data_slot();
 }
 
 }  // namespace
@@ -132,6 +140,20 @@ esp_err_t Session::open_claimed_slot() {
     return ESP_ERR_INVALID_SIZE;
   }
 
+  // esp_ota_begin() refuses this too, but only while the boot record says so, and
+  // only after the record of the image to go back to may have been touched.
+  // CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE leaves the running image
+  // ESP_OTA_IMG_PENDING_VERIFY until something confirms it (ota::mark_valid) --
+  // a device with a five-minute verification window that is asked to install
+  // twice in a row will hit this on the second attempt.
+  bool readable = false;
+  if (pending_verify(readable)) {
+    ESP_LOGE(kTag,
+             "cannot open a new slot: the running image has not yet been "
+             "marked valid (rollback guard pending)");
+    return ESP_ERR_OTA_ROLLBACK_INVALID_STATE;
+  }
+
   // Before the first erase, and on this task, so a module can put its
   // hardware somewhere safe before the write begins — see ota_quiesce.hpp for
   // what a hook is and when it runs. This exists because the board Molt was
@@ -146,32 +168,13 @@ esp_err_t Session::open_claimed_slot() {
   // future feeder cannot forget to call it.
   run_quiesce_hooks();
 
-  drop_record_of_other_image();
+  drop_record_of_other_image(partition_);
 
   // OTA_SIZE_UNKNOWN erases the whole partition, which is the only correct
   // choice when the feeder had no Content-Length to pass on.
   const std::size_t erase_size =
       total_ > 0 ? total_ : static_cast<std::size_t>(OTA_SIZE_UNKNOWN);
   const esp_err_t result = esp_ota_begin(partition_, erase_size, &handle_);
-  if (result == ESP_ERR_OTA_ROLLBACK_INVALID_STATE) {
-    // Distinct from a generic esp_ota_begin failure: nothing about flash or
-    // the partition is wrong here. CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
-    // leaves the running image ESP_OTA_IMG_PENDING_VERIFY until something
-    // confirms it (ota::mark_valid), and esp_ota_begin refuses to open a new
-    // slot for as long as that is true -- a device with a five-minute
-    // verification window that is asked to install twice in a row will hit
-    // this on the second attempt.
-    ESP_LOGE(kTag,
-             "cannot open a new slot: the running image has not yet been "
-             "marked valid (rollback guard pending)");
-    // handle_ was never written on this branch -- the check above runs
-    // before esp_ota_begin inserts its ops-list entry -- but there is
-    // nothing unsafe about calling esp_ota_abort on it anyway: with no entry
-    // for handle_ (0), it answers a harmless ESP_ERR_NOT_FOUND.
-    (void)esp_ota_abort(handle_);
-    handle_ = 0;
-    return result;
-  }
   if (result != ESP_OK) {
     ESP_LOGE(kTag, "esp_ota_begin failed: %s", esp_err_to_name(result));
     // esp_ota_begin() inserts its ops-list entry and writes *out_handle

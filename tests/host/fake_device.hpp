@@ -59,5 +59,7 @@ long live_allocations();
 void break_flash(bool broken);
 // Only for partitions with this label ("" for all).
 void break_flash_of(const char* label);
+// Erasing still works, writing does not: what was there is gone.
+void break_writes_to(const char* label);
 
 }  // namespace fake

@@ -7,7 +7,8 @@ Bug reports, questions and pull requests are welcome.
 - `tests/host/run.sh` must pass, and `examples/component-smoke` must build with
   the ESP-IDF version in `.idf-version`. CI runs both.
 - A new decision (may this image be written, may it stay) is a pure function
-  with host tests. Code that only calls ESP-IDF is proven by the example build.
+  with host tests. Code that calls ESP-IDF is tested on the host too, in
+  `device_tests`: a flash in RAM under ESP-IDF's own `esp_ota_ops.c`.
 - Say in the pull request which board you tried the change on, or that you did
   not have one.
 - Write code comments, documents and commit messages in English.

@@ -9,8 +9,9 @@ commit you used and the impact you expect.
 
 ## What Molt checks
 
-- `pull_from_url` accepts only `https://` URLs and verifies the server with
-  ESP-IDF's certificate bundle.
+- `pull_from_url` and `check_http_manifest` accept only `https://` URLs, follow
+  only redirects to such URLs, and verify the server with ESP-IDF's certificate
+  bundle.
 - Credential headers are removed when a redirect leaves the original host.
 - Before the slot is erased, the image must have a valid header for this chip
   and, where the caller asks for it, for this project. ESP-IDF validates the

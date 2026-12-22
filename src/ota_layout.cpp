@@ -24,16 +24,16 @@ SlotLayout slot_layout() {
     const esp_partition_t* part = esp_partition_get(it);
     if (part == nullptr) continue;
     if (part->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) {
+      // Not counted in the smallest slot: nothing here ever writes factory, so
+      // a small rescue image there does not limit the size of an update.
       has_factory = true;
     } else if (part->subtype >= ESP_PARTITION_SUBTYPE_APP_OTA_0 &&
                part->subtype <= ESP_PARTITION_SUBTYPE_APP_OTA_15) {
       ++ota_slots;
-    } else {
-      // A test or bootloader app partition. It is not somewhere an update can
-      // land, so it must not widen min_slot_bytes either.
-      continue;
+      smallest = std::min(smallest, static_cast<std::size_t>(part->size));
     }
-    smallest = std::min(smallest, static_cast<std::size_t>(part->size));
+    // Anything else is a test or bootloader app partition: not somewhere an
+    // update can land.
   }
   // Deliberate no-op: the loop above already ran `it` to NULL, releasing it
   // along the way. See ota.cpp's update_was_rejected() for the full

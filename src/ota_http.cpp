@@ -1,6 +1,10 @@
 #include "molt/ota_http.hpp"
 
+#include <algorithm>
+#include <cctype>
+
 #ifndef MOLT_HOST_BUILD
+#include <esp_crt_bundle.h>
 #include <esp_log.h>
 #endif
 
@@ -12,13 +16,41 @@ constexpr char kTag[] = "ota";
 
 RequestHeadersHook g_headers_hook = nullptr;
 
-// Deletes every header in kCredentialHeaders from `client`. The only place
-// that does this, so pull_from_url and check_http_manifest cannot drift into
-// stripping different things on a cross-authority redirect.
-void drop_credential_headers(esp_http_client_handle_t client) {
+// Every credential Molt can know about, off `client`. The only place that does
+// this, so the feeders cannot drift into stripping different things on a
+// cross-authority redirect. The user name goes first: with one set, the client
+// writes a new Authorization header for every request it opens.
+void drop_credentials(esp_http_client_handle_t client) {
+  esp_http_client_set_authtype(client, HTTP_AUTH_TYPE_NONE);
+  esp_http_client_set_username(client, nullptr);
+  esp_http_client_set_password(client, nullptr);
   for (const char* header : kCredentialHeaders) {
     esp_http_client_delete_header(client, header);
   }
+}
+
+bool is_https(std::string_view url) {
+  constexpr std::string_view kScheme = "https://";
+  // A Location header may spell the scheme in capitals.
+  return url.size() > kScheme.size() &&
+         std::equal(kScheme.begin(), kScheme.end(), url.begin(), [](char want, char got) {
+           return want == std::tolower(static_cast<unsigned char>(got));
+         });
+}
+
+// Reads the body of a redirect answer to its end. Closing the connection is not
+// enough: body bytes that came in together with the headers wait in the client's
+// buffer, and as long as host and port stay the same the next answer's body
+// would start with them. (esp_https_ota does the same after a redirect.)
+bool drain(esp_http_client_handle_t client) {
+  constexpr int kMaxBytes = 64 * 1024;
+  char discarded[256];
+  for (int total = 0; total < kMaxBytes;) {
+    const int read = esp_http_client_read(client, discarded, sizeof(discarded));
+    if (read <= 0) return true;
+    total += read;
+  }
+  return false;
 }
 #endif
 
@@ -122,9 +154,30 @@ void apply_request_headers(esp_http_client_handle_t client) {
   if (g_headers_hook != nullptr && client != nullptr) g_headers_hook(client);
 }
 
+esp_http_client_config_t request_config(const char* url) {
+  esp_http_client_config_t config = {};
+  config.url = url;
+  // 15 s, for the TLS handshake rather than the body. Against a host reached
+  // through a relay (a Tailscale Funnel, in the case that found this) the
+  // handshake alone measured 5 s to 9 s, and 8 s failed roughly half the time.
+  config.timeout_ms = 15'000;
+  // Never disable this. Without it, an impersonator -- not an eavesdropper --
+  // receives the header the hook attaches, and chooses the firmware.
+  config.crt_bundle_attach = esp_crt_bundle_attach;
+  // The request line and each header must fit this buffer. A signed download
+  // URL, which is what a release host redirects to, is longer than the default
+  // of 512 bytes.
+  config.buffer_size_tx = 4096;
+  return config;
+}
+
 int open_following_redirects(esp_http_client_handle_t client,
                              const std::string& original_url) {
   constexpr int kMaxRedirects = 5;
+  if (!is_https(original_url)) {
+    ESP_LOGE(kTag, "refusing a URL that is not https");
+    return kInsecureRedirect;
+  }
   bool credentials_attached = true;
   for (int attempt = 0; attempt <= kMaxRedirects; ++attempt) {
     if (esp_http_client_open(client, 0) != ESP_OK) return -1;
@@ -133,37 +186,50 @@ int open_following_redirects(esp_http_client_handle_t client,
     const bool redirect = status == 301 || status == 302 || status == 303 ||
                           status == 307 || status == 308;
     if (!redirect) return status;
+    if (!drain(client)) {
+      ESP_LOGE(kTag, "the redirect answer does not end");
+      return -1;
+    }
     if (esp_http_client_set_redirection(client) != ESP_OK) return status;
 
-    if (credentials_attached) {
-      // set_redirection has already rewritten the client's URL, so this reads
-      // where the next request is actually going rather than where the
-      // Location header claimed.
-      char next[512] = {};
-      const bool readable =
-          esp_http_client_get_url(client, next, sizeof(next)) == ESP_OK;
-      // Unreadable counts as "somewhere else". Guessing in the other
-      // direction is what this whole branch exists to avoid.
-      if (!readable) {
-        drop_credential_headers(client);
-        credentials_attached = false;
-        ESP_LOGI(kTag, "could not read the redirect target; dropped the "
-                       "credential headers");
-      } else if (!same_authority(original_url, next)) {
-        drop_credential_headers(client);
-        credentials_attached = false;
-        ESP_LOGI(kTag, "redirect leaves the firmware host; dropped the "
-                       "credential headers");
-      }
+    // set_redirection has already rewritten the client's URL, so this reads
+    // where the next request is actually going rather than where the Location
+    // header claimed. Only the scheme and the host matter here, so it does no
+    // harm that a long URL is cut.
+    char next[512] = {};
+    if (esp_http_client_get_url(client, next, sizeof(next)) != ESP_OK ||
+        !is_https(next)) {
+      ESP_LOGE(kTag, "refusing a redirect that is not https");
+      return kInsecureRedirect;
+    }
+    if (credentials_attached && !same_authority(original_url, next)) {
+      drop_credentials(client);
+      credentials_attached = false;
+      ESP_LOGI(kTag, "redirect leaves the firmware host; dropped the "
+                     "credentials");
     }
 
-    // The body of the redirect response has to be drained before the socket
-    // can carry the next request.
     esp_http_client_close(client);
     ESP_LOGI(kTag, "following HTTP %d redirect", status);
   }
   ESP_LOGE(kTag, "too many redirects");
   return -1;
+}
+
+BodyResult read_body(esp_http_client_handle_t client, std::size_t max_bytes,
+                     std::string& body) {
+  body.clear();
+  char chunk[512];
+  for (;;) {
+    const int read = esp_http_client_read(client, chunk, sizeof(chunk));
+    if (read < 0) return BodyResult::Interrupted;
+    if (read == 0) break;
+    if (static_cast<std::size_t>(read) > max_bytes - body.size()) return BodyResult::TooLarge;
+    body.append(chunk, static_cast<std::size_t>(read));
+  }
+  // 0 is also what a connection closed half way answers.
+  return esp_http_client_is_complete_data_received(client) ? BodyResult::Ok
+                                                           : BodyResult::Interrupted;
 }
 #endif
 

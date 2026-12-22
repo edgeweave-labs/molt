@@ -1,6 +1,5 @@
 #include "molt/ota_pull.hpp"
 
-#include <esp_crt_bundle.h>
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
 #include <esp_log.h>
@@ -9,6 +8,7 @@
 #include <freertos/task.h>
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 
 #include "molt/ota_http.hpp"
@@ -18,7 +18,6 @@ namespace ota {
 namespace {
 
 constexpr char kTag[] = "ota";
-constexpr int kTimeoutMs = 15'000;
 // 4 KiB per read: one flash page's worth, and small enough to sit alongside
 // the mbedTLS handshake on the calling task's stack budget.
 constexpr std::size_t kChunkBytes = 4096;
@@ -42,10 +41,7 @@ PullResult pull_from_url(const std::string& url) {
     return PullResult::InsecureUrl;
   }
 
-  esp_http_client_config_t config = {};
-  config.url = url.c_str();
-  config.timeout_ms = kTimeoutMs;
-  config.crt_bundle_attach = esp_crt_bundle_attach;
+  esp_http_client_config_t config = request_config(url.c_str());
   // Release builds of a firmware host commonly redirect to a CDN or to a
   // versioned object; without this the body would be the redirect page and
   // the validator would (correctly, but confusingly) call it not-firmware.
@@ -68,6 +64,10 @@ PullResult pull_from_url(const std::string& url) {
   apply_request_headers(client);
 
   const int status = open_following_redirects(client, url);
+  if (status == kInsecureRedirect) {
+    report_failure("Firmware URL must be https");
+    return PullResult::InsecureUrl;
+  }
   if (status < 0) {
     report_failure("Could not reach the firmware host");
     return PullResult::TransportFailed;
@@ -81,6 +81,12 @@ PullResult pull_from_url(const std::string& url) {
 
   // A chunked response reports -1. That is workable - Session simply shows
   // WORKING instead of a percentage - so it is not treated as a failure.
+  if (content_length > static_cast<int64_t>(UINT32_MAX)) {
+    // More than an address on this device can hold; narrowed, it would look
+    // like some small, acceptable size.
+    report_failure(update_error_message(ESP_ERR_INVALID_SIZE, ImageVerdict::Ok));
+    return PullResult::ImageRejected;
+  }
   const std::size_t total =
       content_length > 0 ? static_cast<std::size_t>(content_length) : 0;
   ESP_LOGW(kTag, "pulling firmware, %s",
@@ -127,10 +133,12 @@ PullResult pull_from_url(const std::string& url) {
     }
     const esp_err_t written =
         session.write(buffer.get(), static_cast<std::size_t>(read));
-    if (written == ESP_ERR_INVALID_VERSION) {
-      ESP_LOGE(kTag, "downloaded file rejected: %s",
-               image_verdict_message(session.verdict()));
-      report_failure(image_verdict_message(session.verdict()));
+    if (written == ESP_OK) continue;
+    const char* reason = update_error_message(written, session.verdict());
+    ESP_LOGE(kTag, "firmware pull stopped: %s", reason);
+    // Not over the head of the update that is in the way.
+    if (written != ESP_ERR_INVALID_STATE) report_failure(reason);
+    if (written == ESP_ERR_INVALID_VERSION || written == ESP_ERR_INVALID_SIZE) {
       return PullResult::ImageRejected;
     }
     if (written == ESP_ERR_OTA_ROLLBACK_INVALID_STATE) {
@@ -140,14 +148,9 @@ PullResult pull_from_url(const std::string& url) {
       // its own PullResult rather than being folded into WriteFailed, which
       // would tell whoever installs twice in a row that the flash is broken
       // when what is actually true is "wait for the verification window".
-      report_failure(
-          "Running firmware not yet confirmed; cannot start an update");
       return PullResult::RollbackPending;
     }
-    if (written != ESP_OK) {
-      report_failure("Could not write to flash");
-      return PullResult::WriteFailed;
-    }
+    return PullResult::WriteFailed;
   }
 
   const esp_err_t finished = session.finish();
@@ -162,24 +165,12 @@ PullResult pull_from_url(const std::string& url) {
     // lower than what is stored in efuse (see app_update/esp_ota_ops.c).
     // Naming what actually happened matters here: a serial console may be
     // the only diagnostic surface a consumer has.
-    const char* reason;
-    switch (finished) {
-      case ESP_ERR_INVALID_SIZE:
-        reason = "Download ended before a complete header";
-        break;
-      case ESP_ERR_OTA_VALIDATE_FAILED:
-        reason = "Image failed its own integrity check";
-        break;
-      case ESP_ERR_OTA_SMALL_SEC_VER:
-        reason = "Image rejected: security version is lower than the "
-                 "device already ran (anti-rollback)";
-        break;
-      default:
-        reason = "Image was valid but could not be set as bootable";
-        break;
-    }
-    report_failure(reason);
-    return PullResult::ImageRejected;
+    const bool bad_image = finished == ESP_ERR_OTA_VALIDATE_FAILED ||
+                           finished == ESP_ERR_OTA_SMALL_SEC_VER ||
+                           finished == ESP_ERR_INVALID_SIZE;
+    report_failure(bad_image ? update_error_message(finished, session.verdict())
+                             : "Image was valid but could not be set as bootable");
+    return bad_image ? PullResult::ImageRejected : PullResult::WriteFailed;
   }
   return PullResult::Armed;
 }
@@ -242,10 +233,14 @@ bool claim_pull_slot() {
 void release_pull_slot() { g_pull_busy.store(false); }
 
 void pull_task(void* argument) {
-  // Owns the copy the caller handed over, so the URL cannot go out of scope
-  // while the download is still running.
-  std::unique_ptr<std::string> url(static_cast<std::string*>(argument));
-  const PullResult result = pull_from_url(*url);
+  PullResult result;
+  {
+    // Owns the copy the caller handed over, so the URL cannot go out of scope
+    // while the download is still running. In a block of its own because
+    // vTaskDelete, below, does not return and so destroys nothing.
+    const std::unique_ptr<std::string> url(static_cast<std::string*>(argument));
+    result = pull_from_url(*url);
+  }
   if (result == PullResult::Armed) {
     ESP_LOGW(kTag, "pulled firmware armed; restarting");
     esp_restart();  // Does not return; nothing left to release.
@@ -260,6 +255,10 @@ void pull_task(void* argument) {
 }  // namespace
 
 bool start_pull(const std::string& url) {
+  if (!Session::available()) {
+    ESP_LOGW(kTag, "firmware pull refused: another update is in progress");
+    return false;
+  }
   if (!claim_pull_slot()) {
     ESP_LOGW(kTag, "firmware pull refused: a pull is already in progress");
     return false;

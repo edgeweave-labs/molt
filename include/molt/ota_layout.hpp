@@ -31,9 +31,10 @@ struct SlotLayout {
   // with two or more OTA slots, where a different slot is always available
   // no matter which one is currently running.
   bool can_receive_update = false;
-  // The smallest app slot, which is the real ceiling on image size: an image
+  // The smallest OTA slot, which is the real ceiling on image size: an image
   // that fits one slot but not the other still cannot be installed twice
-  // running.
+  // running. The factory partition does not count, because no update is ever
+  // written there. 0 without OTA slots.
   std::size_t min_slot_bytes = 0;
 };
 

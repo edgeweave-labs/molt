@@ -44,7 +44,8 @@ bool confirm_pending();
 
 // Answers the pending prompt. Called from whatever local-input path a
 // consumer wires up to it (on the origin board, the LVGL thread on a button
-// event); a no-op when nothing is pending.
+// event); a no-op when nothing is pending. The first answer counts: a second
+// one for the same prompt changes nothing.
 void answer_confirm(bool accepted);
 
 // Set once at startup, to whatever puts the prompt in front of a person and

@@ -70,7 +70,9 @@ extern "C" void app_main(void) {
   push.abort();
   (void)push.active();
   (void)ota::PushUpdate::status().pending;
-  ota::PushUpdate::confirm();
+  (void)ota::PushUpdate::confirm();
+  (void)ota::rejected_version();
+  (void)ota::update_error_message(ESP_FAIL, info.verdict);
   ota::PushUpdate::report_boot();
 
   (void)remote_log::install(8192);

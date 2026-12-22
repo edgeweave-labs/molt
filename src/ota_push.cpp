@@ -47,24 +47,42 @@ std::string running_image_version() {
 }  // namespace
 
 esp_err_t PushUpdate::begin(std::size_t size) {
-  const PushRefusal refusal = judge_push_begin(slot_layout(), active(), size);
+  const PushRefusal refusal = judge_push_begin(slot_layout(), active() || !Session::available(), size);
   if (refusal != PushRefusal::None) {
     ESP_LOGW(kTag, "push refused (%u bytes): reason %d",
              static_cast<unsigned>(size), static_cast<int>(refusal));
     return error_for(refusal);
   }
+  failed_ = false;
   session_.reset(new (std::nothrow) Session(size));
   return session_ != nullptr ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
 esp_err_t PushUpdate::write(const uint8_t* data, std::size_t length) {
   if (session_ == nullptr) return ESP_ERR_INVALID_STATE;
-  return session_->write(data, length);
+  const esp_err_t result = session_->write(data, length);
+  if (result != ESP_OK) report_failure(result);
+  return result;
+}
+
+// Once per update: a caller that aborts after a failed write has nothing new to
+// say.
+void PushUpdate::report_failure(esp_err_t error) {
+  if (failed_) return;
+  failed_ = true;
+  // Another feeder got there first: the progress on show is that one's.
+  if (error == ESP_ERR_INVALID_STATE) return;
+  Progress progress;
+  progress.phase = Phase::Failed;
+  progress.message = error == ESP_OK ? "Update was abandoned"
+                                     : update_error_message(error, session_->verdict());
+  publish_progress(progress);
 }
 
 esp_err_t PushUpdate::finish() {
   if (session_ == nullptr) return ESP_ERR_INVALID_STATE;
   const esp_err_t result = session_->finish();
+  if (result != ESP_OK) report_failure(result);
   session_.reset();
   return result;
 }
@@ -72,6 +90,7 @@ esp_err_t PushUpdate::finish() {
 void PushUpdate::abort() {
   if (session_ == nullptr) return;
   session_->abort();
+  report_failure(ESP_OK);
   session_.reset();
 }
 
@@ -86,10 +105,7 @@ PushUpdate::Status PushUpdate::status() {
   return s;
 }
 
-void PushUpdate::confirm() {
-  bool readable = false;
-  if (pending_verify(readable)) (void)mark_valid();
-}
+esp_err_t PushUpdate::confirm() { return mark_valid(); }
 
 void PushUpdate::report_boot() {
   (void)slot_layout();  // logs the layout line

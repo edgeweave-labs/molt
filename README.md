@@ -14,15 +14,16 @@ Version 0.1.0, not tagged yet: the API may still change, so pin a commit. It
 runs on ESP32-S3 devices. Nothing in the code is specific to a chip, but the
 maintainers have not tried other ESP32 families on hardware.
 
-Molt downloads over HTTPS only. It checks that an image is complete and meant
+Molt downloads over HTTPS only, the manifest included, and follows no redirect
+to anything else. It checks that an image is complete and meant
 for this chip and project; it does **not** check a signature. For that, enable
 ESP-IDF's secure boot or signed app images (see [SECURITY.md](SECURITY.md)).
 
 ## Requirements
 
 - ESP-IDF v5.5.2 or newer. CI uses the version in `.idf-version`.
-- A partition table with two OTA slots, or one OTA slot and a `factory`
-  partition (see [Partition table](#partition-table)).
+- A partition table with two OTA slots; a `factory` partition besides them is
+  optional (see [Partition table](#partition-table)).
 - These settings in `sdkconfig.defaults`:
 
   ```
@@ -55,7 +56,11 @@ be up before `check_and_update` runs:
 
 void confirm_this_image() {            // call it once the device works as it should
   bool readable = false;
-  if (ota::pending_verify(readable) && readable) ota::mark_valid();
+  if (!ota::pending_verify(readable)) return;
+  if (ota::mark_valid() != ESP_OK) {
+    // Not kept: the next reset goes back to the previous image. Do not report
+    // the update as successful; call this again later.
+  }
 }
 
 void check_and_update() {
@@ -120,21 +125,33 @@ and what it passes.
 At startup, before anything might trigger a pull: set the handlers a device
 wants (`ota::set_progress_handler`, `ota::set_request_headers_hook`,
 `ota::register_quiesce_hook` for each module that has hardware to put away
-before a write begins), then run the rollback guard early — before the rest
-of the device decides the image is "up", so a boot that never gets there
-still resolves instead of leaving the image PENDING_VERIFY forever:
+before a write begins). Then start the rollback guard, as a task of its own:
+early, so that a boot that hangs somewhere else still gets a verdict instead of
+leaving the image PENDING_VERIFY forever, but with the verdict at the *end* of
+an observation window. Asked right away, nothing has been drawn and no network
+is up yet, and every update would be rolled back:
 
 ```cpp
-bool readable = false;
-const bool pending = ota::pending_verify(readable);
-const ota::RollbackDecision decision = ota::rollback_decision(
-    readable, pending, renders_something, has_network);
-switch (decision) {
-  case ota::RollbackDecision::MarkValid: ota::mark_valid(); break;
-  case ota::RollbackDecision::Rollback:  ota::rollback_and_reboot(); break;
-  case ota::RollbackDecision::None:      break;
+void rollback_guard(void*) {
+  bool readable = false;
+  if (ota::pending_verify(readable)) {
+    vTaskDelay(pdMS_TO_TICKS(60'000));   // longer than a slow join of your network
+    switch (ota::rollback_decision(readable, true, renders_something(), has_network())) {
+      case ota::RollbackDecision::MarkValid:
+        if (ota::mark_valid() != ESP_OK) { /* not kept: say so, try again */ }
+        break;
+      case ota::RollbackDecision::Rollback: ota::rollback_and_reboot(); break;
+      case ota::RollbackDecision::None:     break;
+    }
+  }
+  vTaskDelete(nullptr);
 }
 ```
+
+After a rollback the update checks do not offer the rejected version again
+(`ota::rejected_version`), or an unattended device would install it for ever. A
+newer version is offered, and a `pull_from_url` or `start_pull` of your own
+installs whatever you pass it.
 
 With `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` set, an update cannot start until
 the running image has been confirmed (`ota::mark_valid`) — `pull_from_url`
@@ -146,12 +163,13 @@ the consuming project; Molt does not check for it.
 
 ### Partition table
 
-Molt needs at least two OTA slots, or one OTA slot plus a `factory`
-partition — with only one OTA slot and no factory, the very first update
-succeeds and every one after it is refused. Call `ota::slot_layout()` at
+Molt needs at least two OTA slots. With one slot and a `factory` partition an
+update can only be pulled while the device runs from factory
+(`ota::boot_factory` gets it back there), and `ota::PushUpdate` refuses such a
+table; with one slot and no factory there is nowhere to write at all. Call `ota::slot_layout()` at
 startup and log it: it reports `ota_slot_count`, `has_factory`,
-`rollback_possible`, `can_receive_update`, and the smallest slot's size
-(the real ceiling on image size), so a table that cannot sustain updates or
+`rollback_possible`, `can_receive_update`, and the smallest OTA slot's
+size (the real ceiling on image size; `factory` may be smaller), so a table that cannot sustain updates or
 cannot roll back is visible before it matters rather than after.
 
 ## Pushed updates
@@ -170,9 +188,10 @@ ota::PushUpdate::confirm();         // once the new image has proven itself
 ota::PushUpdate::report_boot();     // log the layout and the running slot/image at boot
 ```
 
-`begin` refuses with `ESP_ERR_INVALID_STATE` (an update is already active),
+`begin` refuses with `ESP_ERR_INVALID_STATE` (an update is already active, from
+this or any other feeder),
 `ESP_ERR_NOT_SUPPORTED` (fewer than two OTA slots), `ESP_ERR_INVALID_ARG`
-(zero bytes) or `ESP_ERR_INVALID_SIZE` (larger than the smallest slot). The
+(zero bytes) or `ESP_ERR_INVALID_SIZE` (larger than the smallest OTA slot). The
 decision is the pure `ota::judge_push_begin`, covered by the host tests. A
 wrong file, chip or project is rejected by the first `write` with
 `ESP_ERR_INVALID_VERSION`, before anything is erased. The `factory` partition
@@ -180,7 +199,9 @@ is never written. A consumer never needs to call `esp_ota_*` itself.
 
 `confirm()` marks the running image valid only while it is pending, so it is
 harmless to call on every healthy boot; call it where the device decides the
-new image has earned the right to stay.
+new image has earned the right to stay. It returns an `esp_err_t`: unless that
+is `ESP_OK`, the next reset undoes the update, so tell the sender that and not
+that the update succeeded.
 
 ## Booting the factory image
 
@@ -190,7 +211,8 @@ first can reboot afterwards. It is the recovery path for a device that has to
 be brought back to a known image (for instance a minimal one that can receive
 a fresh update). It returns `ESP_OK` when switched, `ESP_ERR_NOT_FOUND` when
 the partition table has no factory partition, and `ESP_ERR_INVALID_STATE` when
-the running image already is the factory image. The decision is the pure
+the running image already is the factory image and stays it over a reset. An
+update that was armed and waits for the restart is taken back. The decision is the pure
 `ota::judge_boot_factory`, covered by the host tests. Molt boots the factory
 partition here but still never writes it. Getting from factory back to an OTA
 slot is an ordinary update.
@@ -236,7 +258,8 @@ Serialising the result for a transport is the consumer's job.
 ## Development
 
 Run the host checks, which need CMake, a C++17 compiler and the source of
-ESP-IDF (for its cJSON; `IDF_PATH` says where it is):
+ESP-IDF (for its cJSON and its `esp_ota_ops.c`; `IDF_PATH` says where it is).
+They run whole updates, with the power cut at every single flash operation:
 
 ```sh
 . /path/to/esp-idf/export.sh

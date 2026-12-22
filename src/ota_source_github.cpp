@@ -2,12 +2,10 @@
 
 #include <cJSON.h>
 #include <esp_app_desc.h>
-#include <esp_crt_bundle.h>
 #include <esp_http_client.h>
 #include <esp_log.h>
 
 #include <memory>
-#include <vector>
 
 #include "molt/ota_http.hpp"
 #include "molt/ota_notes.hpp"
@@ -17,7 +15,6 @@ namespace ota {
 namespace {
 
 constexpr char kTag[] = "ota";
-constexpr int kTimeoutMs = 15'000;
 // A release payload with a few assets runs a few KiB. 16 KiB is generous
 // enough for a verbose release body while still bounding what an unexpected
 // response can make this allocate.
@@ -70,10 +67,7 @@ ReleaseInfo check_github_release(const char* owner_repo,
   const std::string url = std::string("https://api.github.com/repos/") +
                           owner_repo + "/releases/latest";
 
-  esp_http_client_config_t config = {};
-  config.url = url.c_str();
-  config.timeout_ms = kTimeoutMs;
-  config.crt_bundle_attach = esp_crt_bundle_attach;
+  esp_http_client_config_t config = request_config(url.c_str());
 
   esp_http_client_handle_t client = esp_http_client_init(&config);
   if (client == nullptr) {
@@ -98,12 +92,12 @@ ReleaseInfo check_github_release(const char* owner_repo,
   esp_http_client_set_header(client, "User-Agent", "molt");
   esp_http_client_set_header(client, "Accept", "application/vnd.github+json");
 
-  if (esp_http_client_open(client, 0) != ESP_OK) {
+  // GitHub answers a redirect for a repository that was renamed or moved.
+  const int status = open_following_redirects(client, url);
+  if (status < 0) {
     info.message = "Could not reach GitHub";
     return info;
   }
-  esp_http_client_fetch_headers(client);
-  const int status = esp_http_client_get_status_code(client);
   if (status == 404) {
     // Distinguished from a generic failure because it is the answer for a
     // repository that simply has no releases yet, which is not an error the
@@ -123,15 +117,11 @@ ReleaseInfo check_github_release(const char* owner_repo,
   }
 
   std::string body;
-  std::vector<char> chunk(1024);
-  while (body.size() < kMaxResponseBytes) {
-    const int read = esp_http_client_read(client, chunk.data(), chunk.size());
-    if (read < 0) {
-      info.message = "Update check interrupted";
-      return info;
-    }
-    if (read == 0) break;
-    body.append(chunk.data(), static_cast<std::size_t>(read));
+  const BodyResult read = read_body(client, kMaxResponseBytes, body);
+  if (read != BodyResult::Ok) {
+    info.message = read == BodyResult::TooLarge ? "GitHub's answer is too large"
+                                                : "Update check interrupted";
+    return info;
   }
 
   cJSON* root = cJSON_Parse(body.c_str());
@@ -192,6 +182,7 @@ ReleaseInfo check_github_release(const char* owner_repo,
   info.message = info.update_available
                      ? "Update " + info.version + " ready - select to install"
                      : "Up to date (latest is " + info.version + ")";
+  withhold_rejected_release(info);
   ESP_LOGI(kTag, "update check: running=%s latest=%s newer=%d",
            running.c_str(), info.version.c_str(), info.update_available);
   return info;

@@ -12,13 +12,20 @@
 
 namespace ota {
 
+// A short ASCII reason for an error Session (or a feeder built on it) returned.
+// `verdict` is Session::verdict(), for the case that the image itself was refused.
+const char* update_error_message(esp_err_t error, ImageVerdict verdict);
+
 // The single write path every feeder shares: whatever the feeder is -- a URL
 // pull streaming an HTTP response, or another transport a consumer builds on
 // this -- it only supplies bytes. Neither partitions nor validation are its
 // concern.
 //
-// Not thread-safe and not meant to be: one update at a time, owned by the task
-// feeding it.
+// Not thread-safe and not meant to be: a Session is owned by the task feeding
+// it. There is one update at a time on the device, though, and that is enforced
+// here for every feeder: while one Session is writing, opening the slot answers
+// ESP_ERR_INVALID_STATE. An update written after another was armed, but before
+// the restart, takes its place.
 class Session {
  public:
   // total_bytes 0 means the feeder never learned the size (no
@@ -42,7 +49,8 @@ class Session {
   // Feeds one chunk. The slot is not erased and esp_ota_begin is not called
   // until enough bytes have arrived to judge the image, so a wrong file costs
   // nothing. Returns ESP_ERR_INVALID_VERSION when the image is rejected -
-  // check verdict() for which rejection.
+  // check verdict() for which rejection - and ESP_ERR_INVALID_SIZE when it is
+  // larger than the slot. update_error_message() has a text for each.
   esp_err_t write(const uint8_t* data, std::size_t length);
 
   // Finalises and points the bootloader at the new slot. The caller reboots.
@@ -54,12 +62,16 @@ class Session {
   // the destructor, so an abandoned upload cannot leave a half-open handle.
   void abort();
 
+  // Whether no Session is writing.
+  static bool available();
+
   ImageVerdict verdict() const { return prefix_.verdict(); }
   const ImageInfo& image() const { return prefix_.info(); }
   std::size_t written() const { return written_; }
 
  private:
   esp_err_t open_slot();
+  esp_err_t open_claimed_slot();
   esp_err_t write_to_flash(const uint8_t* data, std::size_t length);
   void publish(Phase phase);
 

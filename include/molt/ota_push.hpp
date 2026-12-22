@@ -25,10 +25,13 @@ namespace ota {
 // judging the image header, erasing, writing, validating, switching the boot
 // partition -- is Session's. A consumer should not call esp_ota_* directly.
 //
+// An update that began and does not end armed publishes Phase::Failed once.
+//
 // Not thread-safe: one update at a time, owned by the task feeding it.
 class PushUpdate {
  public:
   PushUpdate() = default;
+  ~PushUpdate() { abort(); }
   PushUpdate(const PushUpdate&) = delete;
   PushUpdate& operator=(const PushUpdate&) = delete;
 
@@ -39,7 +42,8 @@ class PushUpdate {
 
   // Bytes in order. Session judges the image header from the first bytes,
   // before erasing; a wrong file, chip or project fails here with
-  // ESP_ERR_INVALID_VERSION and nothing has been erased.
+  // ESP_ERR_INVALID_VERSION and nothing has been erased. ESP_ERR_INVALID_STATE:
+  // another feeder is writing.
   esp_err_t write(const uint8_t* data, std::size_t length);
 
   // Finalises, validates and points the bootloader at the new slot; the caller
@@ -71,8 +75,9 @@ class PushUpdate {
   // Confirms the running image if (and only if) it is pending, cancelling the
   // bootloader's rollback. Call once the new image has proven itself -- for a
   // pushed update, after it first reached the sender and was accepted.
-  // Harmless in the steady state.
-  static void confirm();
+  // Harmless in the steady state. Same result as ota::mark_valid(): unless it is
+  // ESP_OK the next reset undoes the update, so report that, not success.
+  static esp_err_t confirm();
 
   // Logs the slot layout, one line saying which slot is running (with its
   // image version and whether it is still pending confirmation), and whether an
@@ -82,7 +87,10 @@ class PushUpdate {
   static void report_boot();
 
  private:
+  void report_failure(esp_err_t error);
+
   std::unique_ptr<Session> session_;
+  bool failed_ = false;
 };
 
 }  // namespace ota

@@ -17,7 +17,9 @@ struct ReleaseInfo {
   std::string version;
   std::string firmware_url;
   // True only when `version` parsed and is strictly newer than what is
-  // running. Never inferred from the tag merely differing.
+  // running. Never inferred from the tag merely differing. The two checks below
+  // also answer false for the version this device installed and rolled back
+  // (ota::rejected_version), or an unattended device would install it for ever.
   bool update_available = false;
   // ASCII, safe to log or render.
   std::string message;
@@ -50,8 +52,15 @@ bool parse_manifest(const char* json, const char* running_version,
 // pull_from_url is a separate, deliberate step, so a check cannot become an
 // unattended reflash by accident.
 //
+// `url` must be https, and so must every redirect: the manifest decides which
+// firmware is installed. The body may have up to 4096 bytes.
+//
 // Blocking; holds a TLS session and a response buffer.
 ReleaseInfo check_http_manifest(const char* url);
+
+// Turns `update_available` off when `info` is the release this device rejected.
+// Both checks here do this; a source of your own should too.
+void withhold_rejected_release(ReleaseInfo& info);
 
 // The same answer from a GitHub repository's latest release.
 //

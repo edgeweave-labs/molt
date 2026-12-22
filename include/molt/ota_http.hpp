@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -34,8 +35,8 @@ inline constexpr const char* kCredentialHeaders[] = {
 //
 // This hook is for credentials Molt knows how to withhold: on a redirect that
 // leaves the original authority, Molt deletes Authorization,
-// Proxy-Authorization and Cookie (kCredentialHeaders, above) before
-// continuing. A consumer that attaches a credential under any other header
+// Proxy-Authorization and Cookie (kCredentialHeaders, above) and clears the
+// client's own user name and password before continuing. A consumer that attaches a credential under any other header
 // name -- an API key, say, under "X-Api-Key" -- is responsible for
 // withholding it themselves on a cross-authority redirect: Molt cannot know a
 // header it did not set is a credential, so it cannot strip what it does not
@@ -56,9 +57,21 @@ void set_request_headers_hook(RequestHeadersHook hook);
 // Applies the hook if one is set. Called by every request Molt makes.
 void apply_request_headers(esp_http_client_handle_t client);
 
+// The settings every request Molt makes starts from: verified TLS, the timeout,
+// room to send a long URL or token. `url` must outlive the client's creation.
+esp_http_client_config_t request_config(const char* url);
+
+// open_following_redirects: the request, or a redirect it got, is not https.
+inline constexpr int kInsecureRedirect = -2;
+
 // Opens `client`, following redirects, and leaves it positioned to read the
 // body. Returns the final status code, or a negative value if the request
 // could not be made at all.
+//
+// https only, for the first URL and for every redirect: Molt checks no
+// signature, so TLS is the one thing that says whose firmware (or whose
+// manifest, which names the firmware) this is. A plain http:// hop answers
+// kInsecureRedirect without a request being sent.
 //
 // esp_http_client only follows redirects inside esp_http_client_perform();
 // the open/fetch_headers/read path a streaming feeder needs never reaches
@@ -73,11 +86,20 @@ void apply_request_headers(esp_http_client_handle_t client);
 // object store that rejects a forwarded Authorization header anyway, so
 // keeping it would break the common case as well as leak it.
 //
-// Shared by pull_from_url and check_http_manifest: both stream a request
-// through this exact open/fetch_headers/read path, and a redirect in front of
-// either -- a bucket, a CDN, a moved host -- has to be followed the same way.
+// Shared by pull_from_url, check_http_manifest and check_github_release: all
+// stream a request through this exact open/fetch_headers/read path, and a
+// redirect in front of any of them -- a bucket, a CDN, a moved host, a renamed
+// repository -- has to be followed the same way.
 int open_following_redirects(esp_http_client_handle_t client,
                              const std::string& original_url);
+
+enum class BodyResult : uint8_t { Ok, Interrupted, TooLarge };
+
+// Reads the whole body of an opened request into `body`. A body that is cut off
+// by the connection or longer than `max_bytes` is an error of its own, not a
+// shorter body: what is left of a JSON document only looks like a broken one.
+BodyResult read_body(esp_http_client_handle_t client, std::size_t max_bytes,
+                     std::string& body);
 #endif
 
 // The "scheme://host[:port]" span of a URL, or empty when there is nothing

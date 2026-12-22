@@ -9,10 +9,10 @@
 
 #ifndef MOLT_HOST_BUILD
 #include <esp_app_desc.h>
-#include <esp_crt_bundle.h>
 #include <esp_http_client.h>
 #include <esp_log.h>
 
+#include "molt/ota.hpp"
 #include "molt/ota_http.hpp"
 #endif
 
@@ -22,23 +22,10 @@ namespace {
 #ifndef MOLT_HOST_BUILD
 constexpr char kTag[] = "ota";
 
-// A manifest is four short strings. Anything much larger is not one, and
-// reading it into a fixed buffer means a hostile or broken host cannot make
-// this allocate without bound.
-constexpr std::size_t kMaxManifestBytes = 1024;
-// 15s, matching ota_pull and ota_source_github.
-//
-// It was 8s, on the reasoning that a manifest is four short strings. That
-// measures the wrong thing: the body is tiny but the TLS handshake in front of
-// it is identical to the download's, and the handshake is what takes the time.
-// Against a host reached through a relay -- a Tailscale Funnel, in the case
-// that found this -- that handshake measured 5s to 9s, so the shortest of
-// molt's three timeouts was sitting on top of the distribution and failing
-// roughly half the time with "Could not reach the firmware host".
-//
-// A check that has to be retried is worse than a check that waits: the user
-// reads the first answer.
-constexpr int kTimeoutMs = 15'000;
+// A manifest is a few short strings, plus notes of which only the beginning is
+// shown. The limit is there so that a hostile or broken host cannot make this
+// allocate without bound.
+constexpr std::size_t kMaxManifestBytes = 4096;
 #endif
 
 const char* string_field(const cJSON* object, const char* name) {
@@ -90,6 +77,16 @@ bool parse_manifest(const char* json, const char* running_version,
 }
 
 #ifndef MOLT_HOST_BUILD
+void withhold_rejected_release(ReleaseInfo& info) {
+  if (!info.update_available) return;
+  const std::string rejected = rejected_version();
+  if (rejected.empty() || compare_versions(info.version, rejected) != 0) return;
+  ESP_LOGW(kTag, "not offering %s: this device installed it and went back",
+           info.version.c_str());
+  info.update_available = false;
+  info.message = "Update " + info.version + " was rejected by this device";
+}
+
 ReleaseInfo check_http_manifest(const char* url) {
   ReleaseInfo info;
   if (url == nullptr || *url == '\0') {
@@ -97,14 +94,7 @@ ReleaseInfo check_http_manifest(const char* url) {
     return info;
   }
 
-  esp_http_client_config_t config = {};
-  config.url = url;
-  config.method = HTTP_METHOD_GET;
-  config.timeout_ms = kTimeoutMs;
-  // Never disable this. Without it, an impersonator -- not an eavesdropper --
-  // receives the header the hook attaches, the only credential this endpoint
-  // has.
-  config.crt_bundle_attach = esp_crt_bundle_attach;
+  esp_http_client_config_t config = request_config(url);
 
   esp_http_client_handle_t client = esp_http_client_init(&config);
   if (client == nullptr) {
@@ -127,7 +117,9 @@ ReleaseInfo check_http_manifest(const char* url) {
   // body instead of being followed. See open_following_redirects.
   const int status = open_following_redirects(client, url);
   if (status < 0) {
-    info.message = "Could not reach the firmware host";
+    info.message = status == kInsecureRedirect
+                       ? "Firmware manifest URL must be https"
+                       : "Could not reach the firmware host";
     return info;
   }
   if (status != 200) {
@@ -138,25 +130,28 @@ ReleaseInfo check_http_manifest(const char* url) {
     return info;
   }
 
-  // One byte of headroom for the terminator, so a body of exactly the cap
-  // still parses.
-  char body[kMaxManifestBytes + 1];
-  const int read = esp_http_client_read_response(client, body, kMaxManifestBytes);
-  if (read <= 0) {
+  std::string body;
+  const BodyResult read = read_body(client, kMaxManifestBytes, body);
+  if (read != BodyResult::Ok) {
+    info.message = read == BodyResult::TooLarge ? "Firmware manifest is too large"
+                                                : "Update check interrupted";
+    return info;
+  }
+  if (body.empty()) {
     info.message = "Firmware host sent an empty manifest";
     return info;
   }
-  body[read] = '\0';
 
   const esp_app_desc_t* desc = esp_app_get_description();
-  if (!parse_manifest(body, desc != nullptr ? desc->version : "", info)) {
-    ESP_LOGE(kTag, "manifest did not parse (%d bytes)", read);
+  if (!parse_manifest(body.c_str(), desc != nullptr ? desc->version : "", info)) {
+    ESP_LOGE(kTag, "manifest did not parse (%u bytes)", static_cast<unsigned>(body.size()));
     info.message = "Firmware host sent an unusable manifest";
     return info;
   }
   ESP_LOGI(kTag, "manifest: version=%s update=%s", info.version.c_str(),
            info.update_available ? "available" : "none");
   info.message = info.update_available ? "Update available" : "Up to date";
+  withhold_rejected_release(info);
   return info;
 }
 #endif

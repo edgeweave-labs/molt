@@ -18,12 +18,16 @@ namespace ota {
 // which is why it is reported separately instead of folded into the result.
 bool pending_verify(bool& readable);
 
-// Cancels the pending rollback for the running image. Only meaningful while
-// pending_verify() is true; harmless otherwise.
+// Cancels the pending rollback for the running image. ESP_OK when the image is
+// marked, and also when it was not pending and there was nothing to do (so
+// calling it on every healthy boot, or after an update was armed, is harmless).
+// Anything else means the rollback still stands: the next reset goes back to
+// the previous image, so do not report the update as kept.
 esp_err_t mark_valid();
 
 // Marks the running image bad and reboots into the previous one. Does not
-// return on success. Called explicitly rather than left to a watchdog reset:
+// return on success. Returns without doing anything when the next boot is
+// already set to another image. Called explicitly rather than left to a watchdog reset:
 // whether a hang resets a device at all depends on watchdog-panic
 // configuration, which is a per-project Kconfig choice Molt does not
 // control (the origin board runs its task watchdog without panic, so a hang
@@ -36,8 +40,10 @@ void rollback_and_reboot();
 //
 // Returns ESP_OK when the boot partition was switched, ESP_ERR_NOT_FOUND when
 // the table has no factory partition, and ESP_ERR_INVALID_STATE when the
-// running image already is the factory image (nothing to switch to; callers
-// that only want to *be* in factory can treat that as success). Any other
+// running image already is the factory image and the next reset boots it again
+// (nothing to switch to; callers that only want to *be* in factory can treat
+// that as success). Called from factory after an update was armed, it takes the
+// update back. Any other
 // value is what esp_ota_set_boot_partition returned.
 //
 // Factory is only ever booted here, never written: Molt does not write it.
@@ -53,6 +59,12 @@ esp_err_t boot_factory();
 // otadata until that slot is written again. It is reported anyway because the
 // alternative is that a rejected update leaves no trace a user can ever see.
 bool update_was_rejected();
+
+// The version inside the rejected image, or empty when there is none or it can
+// no longer be read. The update checks (ota_source.hpp) do not offer this
+// version again: it is still the newest one on the server, and installing it
+// once more would end in the same rollback, for ever.
+std::string rejected_version();
 
 // Human-readable running-slot name ("factory", "ota_0", ...) for logs and for
 // whatever status surface a consumer has -- a display, a serial console, or

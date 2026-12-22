@@ -38,9 +38,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Molt's pure units compile on the host with no ESP-IDF at all. Anything that
-# needs esp_ota_ops or esp_http_client is deliberately absent from this list:
-# those are proven by examples/component-smoke instead, and a stub good enough
-# to fake them here would be testing the stub.
+# needs esp_ota_ops or esp_http_client is not in this list: device_tests, below,
+# has those.
 add_executable(host_tests
     test_main.cpp
     test_ota_pure.cpp
@@ -82,5 +81,62 @@ set_source_files_properties(
     ../../src/ota_http.cpp ../../src/ota_source_manifest.cpp
     PROPERTIES COMPILE_OPTIONS "${MOLT_STRICT}")
 
+# The rest of Molt -- what writes, arms, confirms, downloads -- on ESP-IDF's own
+# esp_ota_ops.c, unmodified, over a flash in RAM that can lose power
+# (fake_device.hpp). Only what lies below it is a stand-in, so what the boot
+# records look like after an update is not something these tests assume.
+get_filename_component(IDF_COMPONENTS ${CJSON_DIR}/../.. ABSOLUTE)
+find_package(Threads REQUIRED)
+add_executable(device_tests
+    test_main.cpp
+    test_device_update.cpp
+    test_device_http.cpp
+    test_device_confirm.cpp
+    test_device_log.cpp
+    fake_device.cpp
+    fake_http.cpp
+    fake_rtos.cpp
+    ../../src/logring.c
+    ../../src/ota.cpp
+    ../../src/ota_confirm.cpp
+    ../../src/ota_http.cpp
+    ../../src/ota_image.cpp
+    ../../src/ota_layout.cpp
+    ../../src/ota_prefix.cpp
+    ../../src/ota_progress.cpp
+    ../../src/ota_pull.cpp
+    ../../src/ota_push.cpp
+    ../../src/ota_quiesce.cpp
+    ../../src/ota_session.cpp
+    ../../src/ota_source_github.cpp
+    ../../src/ota_source_manifest.cpp
+    ../../src/ota_version.cpp
+    ../../src/remote_log.cpp
+    ../../src/reset_reason.cpp
+    ${IDF_COMPONENTS}/app_update/esp_ota_ops.c
+    ${CJSON_DIR}/cJSON.c
+)
+target_include_directories(device_tests PRIVATE
+    ../../include
+    idf
+    ${CJSON_DIR}
+    ${IDF_COMPONENTS}/app_update/include
+    ${IDF_COMPONENTS}/bootloader_support/include
+    ${IDF_COMPONENTS}/esp_app_format/include
+    ${IDF_COMPONENTS}/esp_bootloader_format/include
+    ${IDF_COMPONENTS}/esp_common/include
+    ${IDF_COMPONENTS}/esp_partition/include
+)
+target_link_libraries(device_tests PRIVATE Threads::Threads)
+set_source_files_properties(
+    test_device_update.cpp test_device_http.cpp test_device_confirm.cpp
+    test_device_log.cpp fake_device.cpp fake_http.cpp fake_rtos.cpp
+    ../../src/ota.cpp ../../src/ota_confirm.cpp ../../src/ota_layout.cpp
+    ../../src/ota_progress.cpp ../../src/ota_pull.cpp ../../src/ota_push.cpp
+    ../../src/ota_session.cpp ../../src/ota_source_github.cpp
+    ../../src/remote_log.cpp ../../src/reset_reason.cpp
+    PROPERTIES COMPILE_OPTIONS "${MOLT_STRICT}")
+
 enable_testing()
 add_test(NAME host_tests COMMAND host_tests)
+add_test(NAME device_tests COMMAND device_tests)

@@ -1,5 +1,7 @@
 #include "molt/ota_session.hpp"
 
+#include <atomic>
+
 #include "molt/ota_quiesce.hpp"
 
 #include <esp_app_desc.h>
@@ -11,7 +13,34 @@ namespace {
 
 constexpr char kTag[] = "ota";
 
+// The one Session that may write, whichever feeder it belongs to. Two would
+// erase and write the same slot under each other.
+std::atomic<const Session*> g_writer{nullptr};
+
 }  // namespace
+
+const char* update_error_message(esp_err_t error, ImageVerdict verdict) {
+  switch (error) {
+    case ESP_ERR_INVALID_VERSION:
+      return image_verdict_message(verdict);
+    case ESP_ERR_INVALID_SIZE:
+      return "Image is too short, or too large for the update slot";
+    case ESP_ERR_OTA_ROLLBACK_INVALID_STATE:
+      return "Running firmware not yet confirmed; cannot start an update";
+    case ESP_ERR_INVALID_STATE:
+      return "Another update is in progress";
+    case ESP_ERR_NOT_FOUND:
+    case ESP_ERR_OTA_PARTITION_CONFLICT:
+      return "No free slot to install an update into";
+    case ESP_ERR_OTA_VALIDATE_FAILED:
+      return "Image failed its own integrity check";
+    case ESP_ERR_OTA_SMALL_SEC_VER:
+      return "Image rejected: security version is lower than the device "
+             "already ran (anti-rollback)";
+    default:
+      return "Could not write to flash";
+  }
+}
 
 // The expected project name is the running image's own: an image is for this
 // device when it is a build of the same firmware. Nothing to configure, and
@@ -42,7 +71,48 @@ void Session::publish(Phase phase) {
   publish_progress(progress);
 }
 
+bool Session::available() { return g_writer.load() == nullptr; }
+
+namespace {
+
+// ESP-IDF keeps two boot records, and arming an update overwrites the one that is
+// not current. Normally that is an old image's. But when the current record is
+// not the running image's, the one overwritten would be, and with it goes the
+// only way back. That is so while an armed update waits for the restart, and
+// after the bootloader could not load an update and came back here by itself.
+// In both cases the other image is about to be erased anyway: take its record
+// out first, which leaves the running image's alone and makes it current again.
+void drop_record_of_other_image() {
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  const esp_partition_t* next = esp_ota_get_boot_partition();
+  if (next == nullptr || next == running ||
+      next->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) {
+    return;  // the usual case, or boot_factory() has left no record at all
+  }
+  ESP_LOGW(kTag, "this update takes the place of the one in slot %s", next->label);
+  const esp_err_t result = esp_ota_mark_app_invalid_rollback();
+  // Not a reason to refuse the update: it fails when the running image has no
+  // record that could be lost, and then an update is what puts things right.
+  if (result != ESP_OK) {
+    ESP_LOGW(kTag, "the running image has no boot record to go back to: %s",
+             esp_err_to_name(result));
+  }
+}
+
+}  // namespace
+
 esp_err_t Session::open_slot() {
+  const Session* nobody = nullptr;
+  if (!g_writer.compare_exchange_strong(nobody, this)) {
+    ESP_LOGE(kTag, "another update is being written");
+    return ESP_ERR_INVALID_STATE;
+  }
+  const esp_err_t result = open_claimed_slot();
+  if (result != ESP_OK) g_writer.store(nullptr);
+  return result;
+}
+
+esp_err_t Session::open_claimed_slot() {
   partition_ = esp_ota_get_next_update_partition(nullptr);
   if (partition_ == nullptr) {
     ESP_LOGE(kTag, "no OTA slot available to write into");
@@ -75,6 +145,8 @@ esp_err_t Session::open_slot() {
   // goes through open_slot(), so putting it at the point of the erase means a
   // future feeder cannot forget to call it.
   run_quiesce_hooks();
+
+  drop_record_of_other_image();
 
   // OTA_SIZE_UNKNOWN erases the whole partition, which is the only correct
   // choice when the feeder had no Content-Length to pass on.
@@ -205,6 +277,10 @@ esp_err_t Session::finish() {
   publish(Phase::Writing);
   finished_ = true;
   open_ = false;
+  // Held until this returns: the slot is not free before it is judged.
+  struct Release {
+    ~Release() { g_writer.store(nullptr); }
+  } release;
 
   esp_err_t result = esp_ota_end(handle_);
   handle_ = 0;
@@ -239,6 +315,7 @@ void Session::abort() {
   // and the next update erases it again before writing.
   (void)esp_ota_abort(handle_);
   handle_ = 0;
+  g_writer.store(nullptr);
 }
 
 }  // namespace ota

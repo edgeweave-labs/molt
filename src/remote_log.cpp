@@ -23,7 +23,9 @@ portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 // One ESP_LOG call is one vprintf call; a line longer than this loses its
 // tail in the copy only (the serial output is formatted separately and is
 // complete). MOLT_LOG_MAX_LINE already cuts the stored line shorter than
-// this, so nothing the ring would have kept is lost to this limit.
+// this, so of that line nothing the ring would have kept is lost. The '\n' at
+// its end is, so hook() puts it back: without it the next line would count as
+// more of this one and be dropped.
 constexpr std::size_t kFormatBytes = 256;
 
 void lock(void*) { portENTER_CRITICAL(&g_mux); }
@@ -37,10 +39,13 @@ int hook(const char* format, va_list args) {
   const int n = vsnprintf(line, sizeof(line), format, copy);
   va_end(copy);
   if (n > 0) {
-    molt_logring_write(&g_ring, line,
-                       static_cast<std::size_t>(n) < sizeof(line)
-                           ? static_cast<std::size_t>(n)
-                           : sizeof(line) - 1);
+    std::size_t length = static_cast<std::size_t>(n);
+    if (length >= sizeof(line)) {
+      length = sizeof(line) - 1;
+      const std::size_t end = std::strlen(format);
+      if (end > 0 && format[end - 1] == '\n') line[length++] = '\n';
+    }
+    molt_logring_write(&g_ring, line, length);
   }
   return g_previous != nullptr ? g_previous(format, args)
                                : vprintf(format, args);

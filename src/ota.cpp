@@ -5,6 +5,8 @@
 #include <esp_partition.h>
 #include <esp_system.h>
 
+#include <cstring>
+
 namespace ota {
 namespace {
 
@@ -31,6 +33,19 @@ bool pending_verify(bool& readable) {
 }
 
 esp_err_t mark_valid() {
+  // ESP-IDF's call marks the *current boot record*, and that is not always the
+  // running image's: once an update is armed it is the new image's, and marking
+  // that valid would switch off the rollback of an image that never ran. So
+  // it is only called when the running image is the one waiting for it.
+  bool readable = false;
+  if (!pending_verify(readable)) {
+    if (!readable && esp_ota_get_running_partition()->subtype != ESP_PARTITION_SUBTYPE_APP_FACTORY &&
+        esp_ota_get_boot_partition() == nullptr) {
+      ESP_LOGE(kTag, "cannot tell whether the image is pending: boot records unreadable");
+      return ESP_ERR_INVALID_STATE;
+    }
+    return ESP_OK;
+  }
   const esp_err_t result = esp_ota_mark_app_valid_cancel_rollback();
   if (result == ESP_OK) {
     ESP_LOGI(kTag, "image marked valid; rollback cancelled");
@@ -41,6 +56,12 @@ esp_err_t mark_valid() {
 }
 
 void rollback_and_reboot() {
+  // The same boot record as in mark_valid: with an update armed, ESP-IDF would
+  // reject the new image, not the running one.
+  if (esp_ota_get_boot_partition() != esp_ota_get_running_partition()) {
+    ESP_LOGE(kTag, "not rolling back: the next boot is already set to another image");
+    return;
+  }
   ESP_LOGE(kTag, "image failed its verification window; rolling back");
   const esp_err_t result = esp_ota_mark_app_invalid_rollback_and_reboot();
   // Only reached when there is nothing to roll back to. Rebooting anyway
@@ -53,9 +74,12 @@ esp_err_t boot_factory() {
   const esp_partition_t* factory = esp_partition_find_first(
       ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, nullptr);
   const esp_partition_t* running = esp_ota_get_running_partition();
-  switch (judge_boot_factory(
-          factory != nullptr,
-          running != nullptr && running->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY)) {
+  // Running from factory is not enough: with an update armed, the next reset
+  // leaves it.
+  const bool stays_in_factory = running != nullptr &&
+                                running->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY &&
+                                esp_ota_get_boot_partition() == running;
+  switch (judge_boot_factory(factory != nullptr, stays_in_factory)) {
     case BootFactoryDecision::NoFactory:
       ESP_LOGE(kTag, "no factory partition to boot");
       return ESP_ERR_NOT_FOUND;
@@ -74,21 +98,26 @@ esp_err_t boot_factory() {
   return result;
 }
 
-bool update_was_rejected() {
+namespace {
+
+// The first slot whose image was tried and given up on, or null.
+const esp_partition_t* rejected_slot() {
   const esp_partition_t* running = esp_ota_get_running_partition();
   esp_partition_iterator_t it = esp_partition_find(
       ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, nullptr);
-  bool rejected = false;
+  const esp_partition_t* rejected = nullptr;
   while (it != nullptr) {
     const esp_partition_t* part = esp_partition_get(it);
     esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
     // Skip the slot we booted from: it is either valid or still pending, and
-    // the rollback guard owns that verdict.
+    // the rollback guard owns that verdict. Pending in any *other* slot means
+    // the bootloader started that image, could not load it and came back here.
     if (part != running &&
         esp_ota_get_state_partition(part, &state) == ESP_OK &&
-        (state == ESP_OTA_IMG_INVALID || state == ESP_OTA_IMG_ABORTED)) {
+        (state == ESP_OTA_IMG_INVALID || state == ESP_OTA_IMG_ABORTED ||
+         state == ESP_OTA_IMG_PENDING_VERIFY)) {
       ESP_LOGW(kTag, "slot %s is recorded as a rejected image", part->label);
-      rejected = true;
+      if (rejected == nullptr) rejected = part;
     }
     it = esp_partition_next(it);
   }
@@ -100,6 +129,17 @@ bool update_was_rejected() {
   // ota_layout.cpp's slot_layout(), which has the identical pattern.
   esp_partition_iterator_release(it);
   return rejected;
+}
+
+}  // namespace
+
+bool update_was_rejected() { return rejected_slot() != nullptr; }
+
+std::string rejected_version() {
+  const esp_partition_t* slot = rejected_slot();
+  esp_app_desc_t desc = {};
+  if (slot == nullptr || esp_ota_get_partition_description(slot, &desc) != ESP_OK) return {};
+  return std::string(desc.version, strnlen(desc.version, sizeof(desc.version)));
 }
 
 std::string running_slot_name() {

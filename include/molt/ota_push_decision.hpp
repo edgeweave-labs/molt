@@ -10,13 +10,14 @@ namespace ota {
 // Why a pushed update is refused at begin(), before anything is erased.
 enum class PushRefusal : uint8_t {
   None,
-  // An update is already in progress on this PushUpdate.
+  // An update is already in progress, on this PushUpdate or from any other
+  // feeder.
   Busy,
   // The partition table cannot sustain updates (fewer than two OTA slots).
   CannotReceive,
   // The announced size is zero or negative-by-wrap: nothing to receive.
   Empty,
-  // The announced image cannot fit the smallest app slot, so it could not be
+  // The announced image cannot fit the smallest OTA slot, so it could not be
   // installed twice running. Refusing here costs a round trip; discovering it
   // after the slot was erased costs the spare copy.
   TooLarge,

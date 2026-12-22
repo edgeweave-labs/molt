@@ -118,7 +118,8 @@ static uint8_t at(const molt_logring *r, uint32_t i)
     return r->buf[(r->head + i) % r->cap];
 }
 
-/* Drops the oldest complete line; with none (cannot happen: an unfinished line is always shorter than cap) clears everything. */
+/* Drops the oldest complete line, in the persistent header as well: the space is about to be written over, and after a
+ * reset in the middle of this write the header must not call it part of a line. With none (cannot happen: an unfinished line is always shorter than cap) clears everything. */
 static void drop_oldest(molt_logring *r)
 {
     uint32_t i = 0;
@@ -128,6 +129,7 @@ static void drop_oldest(molt_logring *r)
         r->used = 0u;
         r->partial = 0u;
         r->skipping = 1u;
+        persist_sync(r);
         return;
     }
     while (i < r->used && at(r, i) != '\n') {
@@ -141,6 +143,7 @@ static void drop_oldest(molt_logring *r)
     if (r->lines == 0u) {
         r->first_seq = r->next_seq;
     }
+    persist_sync(r);
 }
 
 static void push(molt_logring *r, uint8_t c)
@@ -154,6 +157,9 @@ static void push(molt_logring *r, uint8_t c)
 
 static void put_byte(molt_logring *r, uint8_t c)
 {
+    if (c == '\n') {
+        r->esc = 0u;                          /* no sequence goes on over the end of a line: this one was cut off */
+    }
     if (r->esc == 1u) {
         r->esc = (c == '[') ? 2u : 0u;        /* an ESC not followed by [ is a lone control code: swallow that one byte */
         return;

@@ -1,3 +1,9 @@
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cstring>
+
 #include "molt/logring.h"
 
 #include <cstring>
@@ -308,4 +314,56 @@ HOST_TEST(persistent_ring_header_follows_every_write_so_a_reset_between_writes_l
   Boot b(s, 2);
   EXPECT_TRUE(b.info.restored);
   EXPECT_EQ(b.lines()[0], std::string("alpha"));
+}
+
+// A reset does not wait for the end of a write. What is in the ring when it
+// comes must still be whole lines: the oldest gone, never written over in part.
+HOST_TEST(persistent_ring_survives_a_reset_at_every_byte_of_a_write) {
+  constexpr size_t kBytes = 1024;
+  struct Shared {
+    molt_logring_persist persist;
+    uint8_t bytes[kBytes];
+  };
+  const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+  auto* shared = static_cast<Shared*>(
+      mmap(nullptr, sizeof(Shared), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0));
+  auto* text = static_cast<char*>(
+      mmap(nullptr, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  EXPECT_TRUE(shared != MAP_FAILED && text != MAP_FAILED);
+  // Reading on into the second page ends the process: that is the reset.
+  EXPECT_EQ(mprotect(text + page, page, PROT_NONE), 0);
+  const std::string line = "new " + std::string(90, 'n') + "\n";
+  for (size_t cut = 0; cut <= line.size(); ++cut) {
+    std::memset(shared, 0xa5, sizeof(*shared));
+    std::memcpy(text + page - cut, line.data(), cut);
+    const pid_t child = fork();
+    if (child == 0) {
+      molt_logring ring;
+      molt_logring_open_persistent(&ring, shared->bytes, kBytes, 1, &shared->persist, nullptr);
+      for (int i = 100; i < 140; ++i) {
+        const std::string old = "old " + std::to_string(i) + " xxxxxxxxxxxxxxxxxxxx\n";
+        molt_logring_write(&ring, old.data(), old.size());
+      }
+      molt_logring_write(&ring, text + page - cut, line.size());
+      _exit(0);
+    }
+    int status = 0;
+    EXPECT_EQ(waitpid(child, &status, 0), child);
+    molt_logring ring;
+    molt_logring_boot boot;
+    EXPECT_EQ(molt_logring_open_persistent(&ring, shared->bytes, kBytes, 2, &shared->persist, &boot), 0);
+    EXPECT_TRUE(boot.restored);
+    std::vector<char> out(kBytes + 64);
+    std::vector<molt_logline> lines(64);
+    molt_logread res;
+    molt_logring_read(&ring, 0, 0, 0, 64, out.data(), out.size(), lines.data(), 64, &res);
+    EXPECT_TRUE(res.count > 5);
+    for (uint32_t i = 0; i < res.count; ++i) {
+      const std::string got(out.data() + lines[i].off, lines[i].len);
+      const bool last = i + 1 == res.count;
+      EXPECT_TRUE((got.rfind("old ", 0) == 0 && got.size() == 28) || (last && line.rfind(got, 0) == 0));
+    }
+  }
+  munmap(shared, sizeof(Shared));
+  munmap(text, 2 * page);
 }

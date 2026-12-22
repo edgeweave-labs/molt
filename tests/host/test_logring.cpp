@@ -2,7 +2,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <cstring>
+#include <csignal>
 
 #include "molt/logring.h"
 
@@ -338,6 +338,9 @@ HOST_TEST(persistent_ring_survives_a_reset_at_every_byte_of_a_write) {
     std::memcpy(text + page - cut, line.data(), cut);
     const pid_t child = fork();
     if (child == 0) {
+      // Quietly, or the system keeps a core dump of every one of them.
+      std::signal(SIGSEGV, [](int) { _exit(1); });
+      std::signal(SIGBUS, [](int) { _exit(1); });
       molt_logring ring;
       molt_logring_open_persistent(&ring, shared->bytes, kBytes, 1, &shared->persist, nullptr);
       for (int i = 100; i < 140; ++i) {

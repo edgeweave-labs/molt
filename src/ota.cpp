@@ -18,6 +18,11 @@ constexpr char kTag[] = "ota";
 // record left to say "pending", and the next reset goes back all the same.
 std::atomic<bool> g_confirm_unfinished{false};
 
+// A confirmation was begun and `state` does not say it was finished.
+bool still_unconfirmed(esp_ota_img_states_t state) {
+  return g_confirm_unfinished && state != ESP_OTA_IMG_VALID;
+}
+
 // The running image is unconfirmed and its boot record is gone (see above).
 bool lost_boot_record() {
   esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
@@ -46,7 +51,7 @@ bool pending_verify(bool& readable) {
     return false;
   }
   readable = true;
-  return state == ESP_OTA_IMG_PENDING_VERIFY;
+  return state == ESP_OTA_IMG_PENDING_VERIFY || still_unconfirmed(state);
 }
 
 esp_err_t mark_valid() {
@@ -121,6 +126,7 @@ esp_err_t boot_factory() {
   }
   const esp_err_t result = esp_ota_set_boot_partition(factory);
   if (result == ESP_OK) {
+    g_confirm_unfinished = false;  // no record of this image is wanted any more
     ESP_LOGW(kTag, "boot partition set to factory; reset to enter it");
   } else {
     ESP_LOGE(kTag, "setting the boot partition to factory failed: %s", esp_err_to_name(result));

@@ -141,6 +141,38 @@ HOST_TEST(device_confirm_that_lost_the_boot_record_is_not_a_success) {
   }
 }
 
+// The second attempt got as far as writing the record anew, not to marking it.
+HOST_TEST(device_confirm_is_unfinished_until_the_record_says_valid) {
+  device_running("1.0.0");
+  fake::boot([] { push_and_restart(fake::image("2.0.0")); });
+  fake::boot([] {
+    fake::break_writes_to("otadata");
+    EXPECT_TRUE(ota::mark_valid() != ESP_OK);
+    fake::break_flash(false);
+    // Exactly what that attempt leaves behind.
+    EXPECT_EQ(esp_ota_set_boot_partition(esp_ota_get_running_partition()), ESP_OK);
+    EXPECT_TRUE(ota::PushUpdate::status().pending);
+    EXPECT_EQ(ota::mark_valid(), ESP_OK);
+    EXPECT_TRUE(!ota::PushUpdate::status().pending);
+  });
+  fake::boot([] {});
+  EXPECT_EQ(fake::boot([] {}).version, "2.0.0");
+}
+
+// boot_factory() leaves no record either, but on purpose.
+HOST_TEST(device_confirm_does_not_undo_boot_factory) {
+  device_running("1.0.0");
+  fake::boot([] { push_and_restart(fake::image("2.0.0")); });
+  fake::boot([] {
+    fake::break_flash_of("otadata");
+    EXPECT_TRUE(ota::mark_valid() != ESP_OK);
+    fake::break_flash(false);
+    EXPECT_EQ(ota::boot_factory(), ESP_OK);
+    EXPECT_EQ(ota::mark_valid(), ESP_OK);
+  });
+  EXPECT_EQ(fake::boot([] {}).slot, "factory");
+}
+
 HOST_TEST(device_rolls_back_an_image_whose_boot_record_is_lost) {
   device_running("1.0.0");
   fake::boot([] { push_and_restart(fake::image("2.0.0")); });
@@ -243,6 +275,25 @@ HOST_TEST(device_does_not_call_a_replaced_update_rejected) {
     EXPECT_TRUE(!ota::PushUpdate::status().rejected);
     EXPECT_EQ(ota::rejected_version(), "");
   });
+}
+
+// ... nor when it was armed by the factory image, which has no record of its own.
+HOST_TEST(device_does_not_call_a_replaced_update_rejected_in_factory) {
+  fake::new_device(kSlot, kSlot);
+  fake::flash("factory", fake::image("factory"));
+  fake::boot([] {
+    EXPECT_EQ(push(fake::image("2.0.0")), ESP_OK);
+    ota::PushUpdate abandoned;
+    const std::vector<std::uint8_t> next = fake::image("2.0.1");
+    EXPECT_EQ(abandoned.begin(next.size()), ESP_OK);
+    EXPECT_EQ(abandoned.write(next.data(), 2000), ESP_OK);
+    abandoned.abort();
+  });
+  EXPECT_EQ(fake::boot([] {
+    EXPECT_TRUE(!ota::PushUpdate::status().rejected);
+    push_and_restart(fake::image("2.0.1"));
+  }).slot, "factory");
+  EXPECT_EQ(fake::boot(confirm).version, "2.0.1");
 }
 
 HOST_TEST(device_allows_one_writer_at_a_time_whoever_it_is) {

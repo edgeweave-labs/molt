@@ -151,7 +151,8 @@ void rollback_guard(void*) {
 After a rollback the update checks do not offer the rejected version again
 (`ota::rejected_version`), or an unattended device would install it for ever. A
 newer version is offered, and a `pull_from_url` or `start_pull` of your own
-installs whatever you pass it.
+installs whatever you pass it. An image has room for 31 characters of its version;
+releases that differ only after that count as the same one.
 
 With `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` set, an update cannot start until
 the running image has been confirmed (`ota::mark_valid`) — `pull_from_url`

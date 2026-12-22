@@ -227,6 +227,9 @@ HOST_TEST(device_is_offered_the_release_after_a_rejected_candidate) {
   EXPECT_TRUE(offered_after("1.2.3.1", "1.2.3.2"));
   EXPECT_TRUE(!offered_after("2.0.0", "v2.0.0"));
   EXPECT_TRUE(!offered_after("1.2.0", "1.2"));
+  // The image has room for 31 characters of its version.
+  const std::string long_version = "2.0.0-rc1+build.20251223.nightly.7";
+  EXPECT_TRUE(!offered_after(long_version.substr(0, 31), "v" + long_version));
 }
 
 // On a 32-bit device 4 GiB + 1 MiB would become 1 MiB.

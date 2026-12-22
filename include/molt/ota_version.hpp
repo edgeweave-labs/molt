@@ -44,4 +44,8 @@ bool is_newer(const std::string& candidate, const std::string& running);
 // nor are "1.2.3.4" and "1.2.3.5".
 bool same_release(const std::string& a, const std::string& b);
 
+// same_release for a version read from an image, which has room for 31 characters
+// (esp_app_desc_t): of a longer one, only the beginning can be compared.
+bool is_release_of_image(const std::string& release, const std::string& image_version);
+
 }  // namespace ota

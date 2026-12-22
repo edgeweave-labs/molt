@@ -80,7 +80,7 @@ bool parse_manifest(const char* json, const char* running_version,
 void withhold_rejected_release(ReleaseInfo& info) {
   if (!info.update_available) return;
   const std::string rejected = rejected_version();
-  if (rejected.empty() || !same_release(info.version, rejected)) return;
+  if (rejected.empty() || !is_release_of_image(info.version, rejected)) return;
   ESP_LOGW(kTag, "not offering %s: this device installed it and went back",
            info.version.c_str());
   info.update_available = false;

@@ -92,6 +92,15 @@ void drop_record_of_other_image(const esp_partition_t* target) {
     return;  // the usual case, or boot_factory() has left no record at all
   }
   ESP_LOGW(kTag, "this update takes the place of the one in slot %s", next->label);
+  if (running->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) {
+    // Factory has no record of its own, and boots when there is none. An older
+    // image's goes too: the bootloader chose factory although it had that one.
+    const esp_err_t cleared = esp_ota_set_boot_partition(running);
+    if (cleared != ESP_OK) {
+      ESP_LOGW(kTag, "cannot clear the boot records: %s", esp_err_to_name(cleared));
+    }
+    return;
+  }
   const esp_err_t result = esp_ota_mark_app_invalid_rollback();
   // Not a reason to refuse the update: it fails when the running image has no
   // record that could be lost, and then an update is what puts things right.

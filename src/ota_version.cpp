@@ -89,6 +89,14 @@ bool same_release(const std::string& a, const std::string& b) {
          without_trailing_space(a.substr(ia)) == without_trailing_space(b.substr(ib));
 }
 
+bool is_release_of_image(const std::string& release, const std::string& image_version) {
+  constexpr std::size_t kImageVersionRoom = 31;
+  if (image_version.size() < kImageVersionRoom) return same_release(release, image_version);
+  const std::string whole = release.substr(start_of_digits(release));
+  const std::string beginning = image_version.substr(start_of_digits(image_version));
+  return whole.compare(0, beginning.size(), beginning) == 0;
+}
+
 bool is_newer(const std::string& candidate, const std::string& running) {
   // A version with no digits at all parses as 0.0.0, which would read as
   // "newer" against nothing and equal against 0.0.0. Reject both inputs

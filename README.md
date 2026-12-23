@@ -59,18 +59,18 @@ be up before `check_and_update` runs:
 
 void confirm_this_image() {            // call it once the device works as it should
   bool readable = false;
-  if (!ota::pending_verify(readable)) return;
-  if (ota::mark_valid() != ESP_OK) {
+  if (!molt::ota::pending_verify(readable)) return;
+  if (molt::ota::mark_valid() != ESP_OK) {
     // Not kept: the next reset goes back to the previous image. Do not report
     // the update as successful; call this again later.
   }
 }
 
 void check_and_update() {
-  const ota::ReleaseInfo release =
-      ota::check_http_manifest("https://example.com/firmware/manifest.json");
+  const molt::ota::ReleaseInfo release =
+      molt::ota::check_http_manifest("https://example.com/firmware/manifest.json");
   if (release.ok && release.update_available) {
-    ota::start_pull(release.firmware_url);   // downloads, checks, then restarts
+    molt::ota::start_pull(release.firmware_url);   // downloads, checks, then restarts
   }
 }
 ```
@@ -112,23 +112,45 @@ Include the public API with:
 #include <molt/ota.hpp>
 ```
 
+Everything Molt declares lives in `molt::ota`, `molt::remote_log` or
+`molt::reset_reason`. The old top-level `ota`, `remote_log` and
+`reset_reason` still compile, but each use prints a deprecation prompt naming
+the new qualifier, and they are removed in the release after next. A project
+that has its own top-level `ota` (or `remote_log`, `reset_reason`) defines
+`MOLT_NO_LEGACY_NAMESPACES` — in the build, or before the first Molt
+include — and the short names are not declared at all.
+
+## Public and internal headers
+
+Public: every header under `include/molt/` — `ota*.hpp` (one unit each, plus
+`ota.hpp` which gathers the device-facing entry points), `remote_log.hpp`,
+`reset_reason.hpp`, and the plain-C ring `logring.h` (all names already
+`molt`-prefixed, no ESP-IDF, no heap). These are the component's include
+directory: nothing outside them is part of the API.
+
+Internal: `src/last_update.hpp` and `src/boot_records.hpp`. They are the
+writing side of `molt::ota::last_update()` and the boot records the device
+tests share with ESP-IDF's own `esp_ota_ops.c`. Do not include them; they can
+change without notice; unlike the short namespace names, they get no deprecation
+period.
+
 ## What a device chooses
 
 Molt has no all-or-nothing mode. A device uses the parts it wants:
 
-- **Progress reporting** — `ota::set_progress_handler`. Left unset, nothing is
+- **Progress reporting** — `molt::ota::set_progress_handler`. Left unset, nothing is
   reported and nothing is paid for.
-- **Physical confirmation** — `ota::request_confirm`. A device that never calls
+- **Physical confirmation** — `molt::ota::request_confirm`. A device that never calls
   it does not link it.
-- **Request headers** — `ota::set_request_headers_hook`, for a bearer token or
+- **Request headers** — `molt::ota::set_request_headers_hook`, for a bearer token or
   anything else the firmware host requires.
-- **Pushed updates** — `ota::PushUpdate`, for a device that is *sent* the
+- **Pushed updates** — `molt::ota::PushUpdate`, for a device that is *sent* the
   image by a remote sender instead of pulling it (see below).
-- **Remote log** — `remote_log::install` / `remote_log::read`, a RAM ring
+- **Remote log** — `molt::remote_log::install` / `molt::remote_log::read`, a RAM ring
   buffer of what the device logged (see below).
-- **Update source** — `ota::check_http_manifest(url)` or
-  `ota::check_github_release(owner_repo, asset_suffix)`. Both return the same
-  `ota::ReleaseInfo`; a device calls whichever it configured, and does not link
+- **Update source** — `molt::ota::check_http_manifest(url)` or
+  `molt::ota::check_github_release(owner_repo, asset_suffix)`. Both return the same
+  `molt::ota::ReleaseInfo`; a device calls whichever it configured, and does not link
   the other.
 
 Endpoints are function arguments, never Kconfig. Molt has no build-time
@@ -138,8 +160,8 @@ and what it passes.
 ## Wiring it up
 
 At startup, before anything might trigger a pull: set the handlers a device
-wants (`ota::set_progress_handler`, `ota::set_request_headers_hook`,
-`ota::register_quiesce_hook` for each module that has hardware to put away
+wants (`molt::ota::set_progress_handler`, `molt::ota::set_request_headers_hook`,
+`molt::ota::register_quiesce_hook` for each module that has hardware to put away
 before a write begins). Then start the rollback guard, as a task of its own:
 early, so that a boot that hangs somewhere else still gets a verdict instead of
 leaving the image PENDING_VERIFY forever, but with the verdict at the *end* of
@@ -149,20 +171,20 @@ is up yet, and every update would be rolled back:
 ```cpp
 void rollback_guard(void*) {
   bool readable = false;
-  if (ota::pending_verify(readable)) {
+  if (molt::ota::pending_verify(readable)) {
     vTaskDelay(pdMS_TO_TICKS(60'000));   // longer than a slow join of your network
     const bool renders = renders_something();
-    switch (ota::rollback_decision(readable, true, renders, has_network())) {
-      case ota::RollbackDecision::MarkValid:
-        if (ota::mark_valid() != ESP_OK) { /* not kept: say so, try again */ }
+    switch (molt::ota::rollback_decision(readable, true, renders, has_network())) {
+      case molt::ota::RollbackDecision::MarkValid:
+        if (molt::ota::mark_valid() != ESP_OK) { /* not kept: say so, try again */ }
         break;
-      case ota::RollbackDecision::Rollback:
+      case molt::ota::RollbackDecision::Rollback:
         // Works, but has no network: that may be the access point's fault. A plain
         // restart goes back too, and the release gets another try (three in all).
         if (renders) esp_restart();
-        ota::rollback_and_reboot();        // the image's own fault: never offered again
+        molt::ota::rollback_and_reboot();        // the image's own fault: never offered again
         break;
-      case ota::RollbackDecision::None:     break;
+      case molt::ota::RollbackDecision::None:     break;
     }
   }
   vTaskDelete(nullptr);
@@ -171,19 +193,19 @@ void rollback_guard(void*) {
 
 ### When an update does not stay
 
-ESP-IDF starts an update once. Any reset before `ota::mark_valid`, whatever the
+ESP-IDF starts an update once. Any reset before `molt::ota::mark_valid`, whatever the
 cause, goes back to the previous image. An unattended device would now find
 the same release on the server, install it and go back again, for ever. So the
 update checks stop offering a release that this device has **rejected**:
 
-- at once, when the image gave up on itself (`ota::rollback_and_reboot`). So call
+- at once, when the image gave up on itself (`molt::ota::rollback_and_reboot`). So call
   that only for a fault of the image, and restart plainly for anything that may
   pass, such as a network that is down;
-- when it was started three times (`ota::kUpdateTrials`) and never confirmed. A
+- when it was started three times (`molt::ota::kUpdateTrials`) and never confirmed. A
   single reset says nothing about the image: somebody may have pulled the plug
   during the minute it was on trial. It is then offered, and installed, again.
 
-`ota::last_update()` tells the two apart: `went_back` when the last update did not
+`molt::ota::last_update()` tells the two apart: `went_back` when the last update did not
 stay, `rejected` when it is not to be tried again, and which version it was. Show
 the first as "the update was undone", not as "the update is bad".
 A newer version is offered as ever, a rejected `2.0.0-rc1` does not hide `2.0.0`, and
@@ -219,7 +241,7 @@ and over, until a good one is published:
   forget the other.
 
 With `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` set, an update cannot start until
-the running image has been confirmed (`ota::mark_valid`) — `pull_from_url`
+the running image has been confirmed (`molt::ota::mark_valid`) — `pull_from_url`
 reports `PullResult::RollbackPending` until then.
 
 `esp_crt_bundle_attach` is referenced unconditionally by every path that makes
@@ -230,8 +252,8 @@ the consuming project; Molt does not check for it.
 
 Molt needs at least two OTA slots. With one slot and a `factory` partition an
 update can only be pulled while the device runs from factory
-(`ota::boot_factory` gets it back there), and `ota::PushUpdate` refuses such a
-table; with one slot and no factory there is nowhere to write at all. Call `ota::slot_layout()` at
+(`molt::ota::boot_factory` gets it back there), and `molt::ota::PushUpdate` refuses such a
+table; with one slot and no factory there is nowhere to write at all. Call `molt::ota::slot_layout()` at
 startup and log it: it reports `ota_slot_count`, `has_factory`,
 `rollback_possible`, `can_receive_update`, and the smallest OTA slot's
 size (the real ceiling on image size; `factory` may be smaller), so a table that cannot sustain updates or
@@ -239,25 +261,25 @@ cannot roll back is visible before it matters rather than after.
 
 ## Pushed updates
 
-`ota::PushUpdate` is the feeder for a device whose image arrives from a
+`molt::ota::PushUpdate` is the feeder for a device whose image arrives from a
 remote sender, in order, in pieces of the sender's choosing:
 
 ```cpp
-static ota::PushUpdate push;
+static molt::ota::PushUpdate push;
 push.begin(total_bytes);            // refusals decided before any byte arrives
 push.write(piece, piece_length);    // judged before the slot is erased
 push.finish();                      // validates, arms the new slot; you reboot
 push.abort();                       // safe at any point
-ota::PushUpdate::status();          // running slot name, image version, "still pending confirmation?", "what became of the last update?"
-ota::PushUpdate::confirm();         // once the new image has proven itself
-ota::PushUpdate::report_boot();     // log the layout and the running slot/image at boot
+molt::ota::PushUpdate::status();          // running slot name, image version, "still pending confirmation?", "what became of the last update?"
+molt::ota::PushUpdate::confirm();         // once the new image has proven itself
+molt::ota::PushUpdate::report_boot();     // log the layout and the running slot/image at boot
 ```
 
 `begin` refuses with `ESP_ERR_INVALID_STATE` (an update is already active, from
 this or any other feeder),
 `ESP_ERR_NOT_SUPPORTED` (fewer than two OTA slots), `ESP_ERR_INVALID_ARG`
 (zero bytes) or `ESP_ERR_INVALID_SIZE` (larger than the smallest OTA slot). The
-decision is the pure `ota::judge_push_begin`, covered by the host tests. A
+decision is the pure `molt::ota::judge_push_begin`, covered by the host tests. A
 wrong file, chip or project is rejected by the first `write` with
 `ESP_ERR_INVALID_VERSION`, before anything is erased. The `factory` partition
 is never written. A consumer never needs to call `esp_ota_*` itself.
@@ -275,7 +297,7 @@ push of it is accepted all the same.
 
 ## Booting the factory image
 
-`ota::boot_factory()` points the bootloader at the `factory` partition so the
+`molt::ota::boot_factory()` points the bootloader at the `factory` partition so the
 next reset boots it; it does not reboot, so a caller that must deliver a reply
 first can reboot afterwards. It is the recovery path for a device that has to
 be brought back to a known image (for instance a minimal one that can receive
@@ -283,15 +305,15 @@ a fresh update). It returns `ESP_OK` when switched, `ESP_ERR_NOT_FOUND` when
 the partition table has no factory partition, and `ESP_ERR_INVALID_STATE` when
 the running image already is the factory image and stays it over a reset. An
 update that was armed and waits for the restart is taken back. The decision is the pure
-`ota::judge_boot_factory`, covered by the host tests. Molt boots the factory
+`molt::ota::judge_boot_factory`, covered by the host tests. Molt boots the factory
 partition here but still never writes it. Getting from factory back to an OTA
 slot is an ordinary update.
 
 ## Remote log
 
-`remote_log::install(ring_bytes)` hooks `esp_log_set_vprintf`: everything
+`molt::remote_log::install(ring_bytes)` hooks `esp_log_set_vprintf`: everything
 `ESP_LOG` prints is also copied into a ring buffer in internal RAM, and the
-serial output is unchanged. `remote_log::read` returns lines by sequence
+serial output is unchanged. `molt::remote_log::read` returns lines by sequence
 number so a reader can follow along without gaps or repeats, and reports how
 many lines it was too slow to catch (`dropped`) and whether the device
 rebooted since the last read (`reset`, via a per-boot `epoch`). Lines are
@@ -300,16 +322,16 @@ dropped, non-ASCII bytes become `?`, and a line is cut at
 `MOLT_LOG_MAX_LINE`. With `install` the buffer is ordinary RAM, so a deep
 sleep or a reboot empties it.
 
-To keep the log across a restart, use `remote_log::install_persistent` and put
+To keep the log across a restart, use `molt::remote_log::install_persistent` and put
 the store in memory the restart does not clear (on ESP-IDF, `RTC_NOINIT_ATTR`):
 
 ```cpp
-RTC_NOINIT_ATTR static remote_log::PersistentStore<4096> g_log;   // slow RTC memory is 8 KB on an ESP32-S3
-remote_log::install_persistent(g_log);                            // first thing in app_main
+RTC_NOINIT_ATTR static molt::remote_log::PersistentStore<4096> g_log;   // slow RTC memory is 8 KB on an ESP32-S3
+molt::remote_log::install_persistent(g_log);                            // first thing in app_main
 ```
 
 After a soft reset, a panic, a watchdog reset or a deep sleep the next boot
-finds the previous run's lines still there and `remote_log::read` returns them
+finds the previous run's lines still there and `molt::remote_log::read` returns them
 (the new epoch makes a reader restart from the oldest retained line; sequence
 numbers keep counting). A separator line starts every run:
 `=== boot #N reset=<reason> kept=<lines> ===`. The state is checked (magic,
@@ -317,8 +339,8 @@ size, checksum, and the bytes must be plain log text) before it is trusted, so
 after a power loss, when RTC memory holds garbage, the log simply starts empty
 (boot #1, `reset=power_on`). A reset that lands in the middle of the header
 refresh costs the whole log; one in the middle of a write costs that line.
-`remote_log::boot_count()` is the number after `#`, and
-`reset_reason::name()` (`molt/reset_reason.hpp`) is the ESP-IDF reset reason as
+`molt::remote_log::boot_count()` is the number after `#`, and
+`molt::reset_reason::name()` (`molt/reset_reason.hpp`) is the ESP-IDF reset reason as
 a short stable name.
 
 The ring itself is plain C (`molt/logring.h`, no ESP-IDF, no heap) and is

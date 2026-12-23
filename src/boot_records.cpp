@@ -7,7 +7,7 @@ extern "C" {
 #include <esp_flash_partitions.h>
 }
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 constexpr char kTag[] = "ota";
@@ -110,4 +110,4 @@ esp_err_t secure_way_back() {
   return result;
 }
 
-}  // namespace ota
+}  // namespace molt::ota

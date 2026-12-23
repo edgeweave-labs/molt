@@ -5,7 +5,7 @@
 
 #include "molt/logring.h"
 
-namespace remote_log {
+namespace molt::remote_log {
 
 // Makes everything ESP_LOG prints also land in a RAM ring buffer, so a device
 // can hand its recent log to a remote reader without a serial cable. Serial
@@ -30,7 +30,7 @@ bool install(std::size_t ring_bytes);
 // watchdog reset or a deep sleep; after a power loss the memory is garbage, the
 // header's checksum rejects it and the log starts empty (see molt/logring.h).
 // A separator line goes in first:
-//   === boot #N reset=<reset_reason::name()> kept=<lines of the previous run> ===
+//   === boot #N reset=<molt::reset_reason::name()> kept=<lines of the previous run> ===
 // (kept=0 and boot #1 right after the memory was found invalid.) Because the
 // ring is in the slow RTC memory the log is smaller than a RAM ring would be
 // and each line costs a little more; pick the size with that in mind.
@@ -63,4 +63,18 @@ bool read(bool has_after, uint32_t after, uint32_t epoch, uint32_t max_lines,
           char* text, std::size_t text_cap, molt_logline* out,
           uint32_t out_cap, molt_logread* res);
 
+}  // namespace molt::remote_log
+
+// Temporary compatibility for the pre-rename short names. Everything Molt
+// declares lives in molt::remote_log now; the global `remote_log` below only
+// re-exports it, and every use prints a deprecation prompt naming the new
+// qualifier. Define MOLT_NO_LEGACY_NAMESPACES (in the build, or before the
+// first Molt include) to hide the short names entirely, which is required
+// when the project has its own top-level `remote_log`. The short names are
+// removed in the release after next; new code uses molt::remote_log.
+#ifndef MOLT_NO_LEGACY_NAMESPACES
+namespace remote_log [[deprecated(
+    "Molt moved from the top-level `remote_log` to `molt::remote_log`; qualify the name")]] {
+using namespace molt::remote_log;
 }  // namespace remote_log
+#endif

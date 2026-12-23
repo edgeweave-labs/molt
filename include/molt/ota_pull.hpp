@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-namespace ota {
+namespace molt::ota {
 
 enum class PullResult : uint8_t {
   // Written and the bootloader is pointed at it. The caller reboots; the
@@ -17,7 +17,7 @@ enum class PullResult : uint8_t {
   WriteFailed,
   // esp_ota_begin refused a new slot because the running image is still
   // ESP_OTA_IMG_PENDING_VERIFY (CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE). No
-  // slot can be written until that image is marked valid (ota::mark_valid)
+  // slot can be written until that image is marked valid (molt::ota::mark_valid)
   // or rolled back -- this is not a flash fault, so it is distinguished from
   // WriteFailed rather than folded into it.
   RollbackPending,
@@ -26,7 +26,7 @@ enum class PullResult : uint8_t {
   Busy,
 };
 
-// Downloads firmware over HTTPS and feeds it through the same ota::Session the
+// Downloads firmware over HTTPS and feeds it through the same molt::ota::Session the
 // browser upload uses, so both feeders get the same header validation, the
 // same erase-only-once-judged ordering, and the same progress reporting. This
 // is why it is built on esp_http_client rather than esp_https_ota: the latter
@@ -60,11 +60,25 @@ const char* pull_result_message(PullResult result);
 //
 // Returns false if the task could not be created, if another feeder is writing
 // an update, or if a pull is already
-// running - two concurrent pulls would mean two ota::Session instances
+// running - two concurrent pulls would mean two molt::ota::Session instances
 // calling esp_ota_write() against the same partition at once, so a second
 // call while one is in flight is refused rather than started alongside it.
-// The outcome of a started download arrives through ota::Session's progress
+// The outcome of a started download arrives through molt::ota::Session's progress
 // handler, not through this return value.
 bool start_pull(const std::string& url);
 
+}  // namespace molt::ota
+
+// Temporary compatibility for the pre-rename short names. Everything Molt
+// declares lives in molt::ota now; the global `ota` below only re-exports it,
+// and every use prints a deprecation prompt naming the new qualifier. Define
+// MOLT_NO_LEGACY_NAMESPACES (in the build, or before the first Molt include)
+// to hide the short names entirely, which is required when the project has
+// its own top-level `ota`. The short names are removed in the release after
+// next; new code uses molt::ota from the start.
+#ifndef MOLT_NO_LEGACY_NAMESPACES
+namespace ota [[deprecated(
+    "Molt moved from the top-level `ota` to `molt::ota`; qualify the name")]] {
+using namespace molt::ota;
 }  // namespace ota
+#endif

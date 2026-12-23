@@ -7,7 +7,7 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 constexpr char kTag[] = "ota";
@@ -83,4 +83,4 @@ void answer_confirm(bool accepted) {
   }
 }
 
-}  // namespace ota
+}  // namespace molt::ota

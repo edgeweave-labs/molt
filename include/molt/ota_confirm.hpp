@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-namespace ota {
+namespace molt::ota {
 
 // A network push waits here for someone with access to the device to accept
 // it.
@@ -56,4 +56,18 @@ void set_confirm_prompt_handler(void (*handler)(bool showing,
                                                 const std::string& peer,
                                                 const std::string& version));
 
+}  // namespace molt::ota
+
+// Temporary compatibility for the pre-rename short names. Everything Molt
+// declares lives in molt::ota now; the global `ota` below only re-exports it,
+// and every use prints a deprecation prompt naming the new qualifier. Define
+// MOLT_NO_LEGACY_NAMESPACES (in the build, or before the first Molt include)
+// to hide the short names entirely, which is required when the project has
+// its own top-level `ota`. The short names are removed in the release after
+// next; new code uses molt::ota from the start.
+#ifndef MOLT_NO_LEGACY_NAMESPACES
+namespace ota [[deprecated(
+    "Molt moved from the top-level `ota` to `molt::ota`; qualify the name")]] {
+using namespace molt::ota;
 }  // namespace ota
+#endif

@@ -16,7 +16,7 @@
 #include "molt/ota_http.hpp"
 #endif
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 #ifndef MOLT_HOST_BUILD
@@ -161,4 +161,4 @@ ReleaseInfo check_http_manifest(const char* url) {
 }
 #endif
 
-}  // namespace ota
+}  // namespace molt::ota

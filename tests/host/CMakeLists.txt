@@ -49,6 +49,7 @@ add_executable(host_tests
     test_ota_manifest.cpp
     test_ota_push.cpp
     test_logring.cpp
+    test_molt_namespace.cpp
     ../../src/logring.c
     ../../src/ota_version.cpp
     ../../src/ota_image.cpp
@@ -68,7 +69,7 @@ target_compile_definitions(host_tests PRIVATE MOLT_HOST_BUILD)
 set(MOLT_STRICT -Wall -Wextra -Werror)
 set_source_files_properties(
     test_main.cpp test_ota_pure.cpp test_ota_quiesce.cpp test_ota_layout.cpp
-    test_ota_push.cpp test_logring.cpp
+    test_ota_push.cpp test_logring.cpp test_molt_namespace.cpp
     ../../src/ota_version.cpp ../../src/ota_image.cpp
     ../../src/ota_prefix.cpp ../../src/ota_quiesce.cpp ../../src/logring.c
     PROPERTIES COMPILE_OPTIONS "${MOLT_STRICT}")
@@ -94,6 +95,7 @@ add_executable(device_tests
     test_device_http.cpp
     test_device_confirm.cpp
     test_device_log.cpp
+    test_legacy_namespaces.cpp
     fake_device.cpp
     fake_http.cpp
     fake_rtos.cpp
@@ -169,6 +171,10 @@ set_source_files_properties(
     ../../src/ota_session.cpp ../../src/ota_source_github.cpp
     ../../src/remote_log.cpp ../../src/reset_reason.cpp
     PROPERTIES COMPILE_OPTIONS "${MOLT_STRICT}")
+# The legacy short names are deprecated on purpose: using them must print a
+# prompt, not fail the build. Warnings stay on, only the error is off.
+set_source_files_properties(test_legacy_namespaces.cpp PROPERTIES COMPILE_OPTIONS
+    "-Wall;-Wextra;-Werror;-Wno-error=deprecated-declarations")
 
 enable_testing()
 add_test(NAME host_tests COMMAND host_tests)

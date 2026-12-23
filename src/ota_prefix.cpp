@@ -2,7 +2,7 @@
 
 #include <cstring>
 
-namespace ota {
+namespace molt::ota {
 
 void PrefixInspector::feed(const uint8_t* data, std::size_t length) {
   consumed_ = 0;
@@ -22,4 +22,4 @@ void PrefixInspector::feed(const uint8_t* data, std::size_t length) {
   ready_ = true;
 }
 
-}  // namespace ota
+}  // namespace molt::ota

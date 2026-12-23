@@ -8,7 +8,7 @@
 #include <esp_log.h>
 #endif
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 #ifndef MOLT_HOST_BUILD
@@ -267,4 +267,4 @@ bool same_authority(std::string_view a, std::string_view b) {
   return left == right;
 }
 
-}  // namespace ota
+}  // namespace molt::ota

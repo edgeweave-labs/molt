@@ -2,7 +2,7 @@
 
 #include <cstring>
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 // Layout constants, duplicated here as literals rather than by including
@@ -98,4 +98,4 @@ const char* image_verdict_message(ImageVerdict verdict) {
   return "Rejected";
 }
 
-}  // namespace ota
+}  // namespace molt::ota

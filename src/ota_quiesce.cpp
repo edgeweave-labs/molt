@@ -6,7 +6,7 @@
 #include <esp_log.h>
 #endif
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 #ifdef ESP_PLATFORM
@@ -79,4 +79,4 @@ void reset_quiesce_hooks_for_test() {
   g_hook_count = 0;
 }
 
-}  // namespace ota
+}  // namespace molt::ota

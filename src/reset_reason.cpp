@@ -2,7 +2,7 @@
 
 #include <esp_system.h>
 
-namespace reset_reason {
+namespace molt::reset_reason {
 namespace {
 
 const char* spell(esp_reset_reason_t r) {
@@ -34,4 +34,4 @@ const char* name() {
   return kName;
 }
 
-}  // namespace reset_reason
+}  // namespace molt::reset_reason

@@ -1,6 +1,6 @@
 # `same_authority` acceptance table
 
-The specification for `ota::same_authority` in `include/molt/ota_http.hpp`.
+The specification for `molt::ota::same_authority` in `include/molt/ota_http.hpp`.
 Implemented by the `HOST_TEST` cases in `tests/host/test_ota_http.cpp`; every
 row below is asserted there.
 

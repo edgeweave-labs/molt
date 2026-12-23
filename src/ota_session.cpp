@@ -11,7 +11,7 @@
 #include <esp_log.h>
 #include <esp_partition.h>
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 constexpr char kTag[] = "ota";
@@ -110,7 +110,7 @@ esp_err_t Session::open_claimed_slot() {
   // esp_ota_begin() refuses this too, but only while the boot record says so, and
   // only after the record of the image to go back to may have been touched.
   // CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE leaves the running image
-  // ESP_OTA_IMG_PENDING_VERIFY until something confirms it (ota::mark_valid) --
+  // ESP_OTA_IMG_PENDING_VERIFY until something confirms it (molt::ota::mark_valid) --
   // a device with a five-minute verification window that is asked to install
   // twice in a row will hit this on the second attempt.
   bool readable = false;
@@ -291,4 +291,4 @@ void Session::abort() {
   g_writer.store(nullptr);
 }
 
-}  // namespace ota
+}  // namespace molt::ota

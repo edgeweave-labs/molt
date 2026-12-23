@@ -11,7 +11,7 @@
 #include <esp_random.h>
 #include <freertos/FreeRTOS.h>
 
-namespace remote_log {
+namespace molt::remote_log {
 namespace {
 
 molt_logring g_ring;
@@ -88,7 +88,7 @@ bool install_persistent(molt_logring_persist* state, std::uint8_t* bytes,
   g_boots = boot.boots;
   char line[96];
   const int n = snprintf(line, sizeof(line), "=== boot #%u reset=%s kept=%u ===\n",
-                         static_cast<unsigned>(boot.boots), reset_reason::name(),
+                         static_cast<unsigned>(boot.boots), molt::reset_reason::name(),
                          static_cast<unsigned>(boot.lines));
   molt_logring_write(&g_ring, line, static_cast<std::size_t>(n));
   return true;
@@ -107,4 +107,4 @@ bool read(bool has_after, uint32_t after, uint32_t epoch, uint32_t max_lines,
   return true;
 }
 
-}  // namespace remote_log
+}  // namespace molt::remote_log

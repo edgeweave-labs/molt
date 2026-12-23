@@ -2,7 +2,7 @@
 
 #include <cstddef>
 
-namespace ota {
+namespace molt::ota {
 
 // Fixed capacity, no dynamic allocation. Four is not arbitrary: the RLCD-4.2
 // board this was extracted from registers two (its audio and AirPlay modules),
@@ -88,4 +88,18 @@ inline constexpr int kQuiesceBudgetMs = 500;
 // never called by firmware.
 void reset_quiesce_hooks_for_test();
 
+}  // namespace molt::ota
+
+// Temporary compatibility for the pre-rename short names. Everything Molt
+// declares lives in molt::ota now; the global `ota` below only re-exports it,
+// and every use prints a deprecation prompt naming the new qualifier. Define
+// MOLT_NO_LEGACY_NAMESPACES (in the build, or before the first Molt include)
+// to hide the short names entirely, which is required when the project has
+// its own top-level `ota`. The short names are removed in the release after
+// next; new code uses molt::ota from the start.
+#ifndef MOLT_NO_LEGACY_NAMESPACES
+namespace ota [[deprecated(
+    "Molt moved from the top-level `ota` to `molt::ota`; qualify the name")]] {
+using namespace molt::ota;
 }  // namespace ota
+#endif

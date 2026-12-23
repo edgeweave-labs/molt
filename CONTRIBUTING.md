@@ -21,6 +21,6 @@ Bug reports, questions and pull requests are welcome.
   slot is touched.
 - **The `factory` partition is never written.**
 - **Credentials do not follow a redirect** to another host. A change of
-  `ota::same_authority` updates `tests/host/same-authority-table.md` and its tests.
+  `molt::ota::same_authority` updates `tests/host/same-authority-table.md` and its tests.
 
 By contributing you agree that your contribution is licensed under Apache-2.0.

@@ -24,7 +24,7 @@ commit you used and the impact you expect.
 - **Who made the image.** Molt does not verify a signature. Whoever controls the
   update server, or the sender of a pushed update, controls the device. Use
   ESP-IDF's secure boot or signed app images when that matters.
-- **The sender of a pushed update.** `ota::PushUpdate` trusts its caller, so the
+- **The sender of a pushed update.** `molt::ota::PushUpdate` trusts its caller, so the
   transport in front of it must authenticate the sender.
 - **What the log contains.** `remote_log` returns whatever the device printed.
   Do not log secrets, and protect the way it is read.

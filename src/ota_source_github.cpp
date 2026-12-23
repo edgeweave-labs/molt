@@ -11,7 +11,7 @@
 #include "molt/ota_notes.hpp"
 #include "molt/ota_version.hpp"
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 constexpr char kTag[] = "ota";
@@ -193,4 +193,4 @@ ReleaseInfo check_github_release(const char* owner_repo,
   return info;
 }
 
-}  // namespace ota
+}  // namespace molt::ota

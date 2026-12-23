@@ -15,7 +15,7 @@
 #include "molt/ota_layout.hpp"
 #include "molt/ota_session.hpp"
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 constexpr char kTag[] = "ota";
@@ -199,7 +199,7 @@ const char* pull_result_message(PullResult result) {
 
 namespace {
 
-// Genuinely writes flash (pull_from_url() feeds ota::Session, which calls
+// Genuinely writes flash (pull_from_url() feeds molt::ota::Session, which calls
 // esp_ota_write()), so this task's stack must stay in internal RAM: a task
 // whose stack lives in PSRAM must never run while the flash cache is
 // disabled, which is exactly the window a flash write opens (see
@@ -208,7 +208,7 @@ namespace {
 //
 // One at a time, refused rather than allowed to race: without this, two
 // callers reaching start_pull at the same moment could each start a
-// pull_task, and two ota::Session instances would then call
+// pull_task, and two molt::ota::Session instances would then call
 // esp_ota_begin()/esp_ota_write() against the same partition concurrently.
 // On the origin board (ESP32-S3-RLCD-4.2) the two callers that made this a
 // real rather than theoretical risk were a settings-row install action and
@@ -287,4 +287,4 @@ bool start_pull(const std::string& url) {
   return true;
 }
 
-}  // namespace ota
+}  // namespace molt::ota

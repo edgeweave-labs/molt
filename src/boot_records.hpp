@@ -7,7 +7,7 @@
 // does not say enough: esp_ota_get_state_partition() answers with the first record
 // that names a slot, and the bootloader goes by the current one. Both can name
 // the same slot, with different states.
-namespace ota {
+namespace molt::ota {
 
 // The state the bootloader sees for the running image. False when no record names
 // it, which is normal for the factory image.
@@ -26,4 +26,4 @@ bool has_lost_its_record(const esp_partition_t* slot);
 // Anything but ESP_OK: it could not be done, so do not write an update.
 esp_err_t secure_way_back();
 
-}  // namespace ota
+}  // namespace molt::ota

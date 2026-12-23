@@ -4,11 +4,16 @@ on:
   push:
   pull_request:
 
+# Read-only: nothing here publishes, deploys or needs a secret.
+permissions:
+  contents: read
+
 jobs:
   host-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout v4 (2026-09-03).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       # .idf-version is the single source of truth for the ESP-IDF version.
       # Read and validate it here (mirrors scripts/bootstrap-idf.sh) instead
       # of naming a version in the action input directly, so the workflow
@@ -28,7 +33,8 @@ jobs:
       # vendored copy, so the host suite needs the toolchain present even
       # though nothing here runs on hardware. tests/host/CMakeLists.txt looks
       # at IDF_PATH first for exactly this reason.
-      - uses: espressif/esp-idf-ci-action@v1
+      # espressif/esp-idf-ci-action v1 branch (pinned to its commit).
+      - uses: espressif/esp-idf-ci-action@9d38657f3d789ca759b2b37aaf5ceffbc42c4f0d
         with:
           esp_idf_version: ${{ steps.idf-version.outputs.version }}
           target: esp32s3
@@ -52,7 +58,8 @@ jobs:
   component-smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout v4 (2026-09-03).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Derive ESP-IDF version
         id: idf-version
         shell: bash
@@ -64,7 +71,8 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: espressif/esp-idf-ci-action@v1
+      # espressif/esp-idf-ci-action v1 branch (pinned to its commit).
+      - uses: espressif/esp-idf-ci-action@9d38657f3d789ca759b2b37aaf5ceffbc42c4f0d
         with:
           esp_idf_version: ${{ steps.idf-version.outputs.version }}
           target: esp32s3
@@ -78,3 +86,26 @@ jobs:
               exit 1
             fi
             idf.py build
+
+  # Outsider route: the documents resolve and link nowhere a stranger cannot
+  # open. Lightweight on purpose (no ESP-IDF): clean Debian 13 and Ubuntu
+  # 24.04 containers, on every push.
+  outsider-links:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:24.04"]
+    runs-on: ubuntu-latest
+    container:
+      image: docker.io/library/${{ matrix.image }}
+    steps:
+      # actions/checkout v4 (2026-09-03).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install python3 and git
+        run: |
+          set -eu
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git python3 ca-certificates
+      - name: documents resolve and link nowhere a stranger cannot open
+        run: python3 tools/check_outsider_links.py

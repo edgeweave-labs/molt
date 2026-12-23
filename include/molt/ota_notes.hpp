@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <string>
 
-namespace ota {
+namespace molt::ota {
 
 // Turns a GitHub release's free-text `body` into something safe to show on
 // whatever diagnostic surface a consumer has, or an empty string when it is
@@ -212,4 +212,18 @@ inline std::string sanitize_release_notes(const std::string& raw,
   return sanitize_release_notes_diagnostic(raw, max_chars).text;
 }
 
+}  // namespace molt::ota
+
+// Temporary compatibility for the pre-rename short names. Everything Molt
+// declares lives in molt::ota now; the global `ota` below only re-exports it,
+// and every use prints a deprecation prompt naming the new qualifier. Define
+// MOLT_NO_LEGACY_NAMESPACES (in the build, or before the first Molt include)
+// to hide the short names entirely, which is required when the project has
+// its own top-level `ota`. The short names are removed in the release after
+// next; new code uses molt::ota from the start.
+#ifndef MOLT_NO_LEGACY_NAMESPACES
+namespace ota [[deprecated(
+    "Molt moved from the top-level `ota` to `molt::ota`; qualify the name")]] {
+using namespace molt::ota;
 }  // namespace ota
+#endif

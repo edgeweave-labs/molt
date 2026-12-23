@@ -1,6 +1,6 @@
 #include "molt/ota_progress.hpp"
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 // A plain function pointer, set once during startup from a single init path.
@@ -18,4 +18,4 @@ void publish_progress(const Progress& progress) {
   if (g_progress_handler != nullptr) g_progress_handler(progress);
 }
 
-}  // namespace ota
+}  // namespace molt::ota

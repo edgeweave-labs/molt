@@ -8,7 +8,7 @@
 #include "molt/ota.hpp"
 #include "molt/ota_layout.hpp"
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 constexpr char kTag[] = "ota";
@@ -91,7 +91,7 @@ PushUpdate::Status PushUpdate::status() {
   bool readable = false;
   s.pending = pending_verify(readable);
   s.image = running_image_version();
-  s.last_update = ota::last_update();
+  s.last_update = last_update();
   return s;
 }
 
@@ -113,4 +113,4 @@ void PushUpdate::report_boot() {
   }
 }
 
-}  // namespace ota
+}  // namespace molt::ota

@@ -9,8 +9,8 @@ HOST_TEST(ota_manifest_reports_an_update_only_for_a_genuinely_newer_version) {
   const char* json =
       R"({"version":"0.2.0","url":"https://h.example/firmware","notes":"Fixes"})";
 
-  ota::ReleaseInfo newer;
-  EXPECT_TRUE(ota::parse_manifest(json, "0.1.0", newer));
+  molt::ota::ReleaseInfo newer;
+  EXPECT_TRUE(molt::ota::parse_manifest(json, "0.1.0", newer));
   EXPECT_TRUE(newer.ok);
   EXPECT_TRUE(newer.update_available);
   EXPECT_EQ(newer.version, std::string("0.2.0"));
@@ -18,13 +18,13 @@ HOST_TEST(ota_manifest_reports_an_update_only_for_a_genuinely_newer_version) {
   EXPECT_EQ(newer.notes, std::string("Fixes"));
 
   // Parsed fine, nothing to install. `ok` is about the request, not the answer.
-  ota::ReleaseInfo same;
-  EXPECT_TRUE(ota::parse_manifest(json, "0.2.0", same));
+  molt::ota::ReleaseInfo same;
+  EXPECT_TRUE(molt::ota::parse_manifest(json, "0.2.0", same));
   EXPECT_TRUE(same.ok);
   EXPECT_TRUE(!same.update_available);
 
-  ota::ReleaseInfo older;
-  EXPECT_TRUE(ota::parse_manifest(json, "0.3.0", older));
+  molt::ota::ReleaseInfo older;
+  EXPECT_TRUE(molt::ota::parse_manifest(json, "0.3.0", older));
   EXPECT_TRUE(older.ok);
   EXPECT_TRUE(!older.update_available);
 }
@@ -35,9 +35,9 @@ HOST_TEST(ota_manifest_reports_an_update_only_for_a_genuinely_newer_version) {
 HOST_TEST(ota_manifest_refuses_to_compare_against_an_unparseable_version) {
   const char* json = R"({"version":"0.2.0","url":"https://h.example/f"})";
 
-  ota::ReleaseInfo info;
+  molt::ota::ReleaseInfo info;
   // Starts with a 0: read as a number it would be older than anything.
-  EXPECT_TRUE(ota::parse_manifest(json, "0bdcc81-dirty", info));
+  EXPECT_TRUE(molt::ota::parse_manifest(json, "0bdcc81-dirty", info));
   EXPECT_TRUE(info.ok);
   EXPECT_TRUE(!info.update_available);
   // The version still comes through, so a person reading a log or a serial
@@ -52,58 +52,58 @@ HOST_TEST(ota_manifest_refuses_to_compare_against_an_unparseable_version) {
 // off mid-object -- exactly what a truncated read hands it -- must fail to
 // parse rather than partially accept it.
 HOST_TEST(ota_manifest_rejects_a_body_truncated_mid_object) {
-  ota::ReleaseInfo info;
-  EXPECT_TRUE(!ota::parse_manifest(
+  molt::ota::ReleaseInfo info;
+  EXPECT_TRUE(!molt::ota::parse_manifest(
       R"({"version":"0.2.0","url":"https://h.example/firm)", "0.1.0", info));
 }
 
 HOST_TEST(ota_manifest_rejects_bodies_it_cannot_act_on) {
-  ota::ReleaseInfo info;
+  molt::ota::ReleaseInfo info;
 
-  EXPECT_TRUE(!ota::parse_manifest("", "0.1.0", info));
-  EXPECT_TRUE(!ota::parse_manifest("{", "0.1.0", info));
-  EXPECT_TRUE(!ota::parse_manifest("[]", "0.1.0", info));
+  EXPECT_TRUE(!molt::ota::parse_manifest("", "0.1.0", info));
+  EXPECT_TRUE(!molt::ota::parse_manifest("{", "0.1.0", info));
+  EXPECT_TRUE(!molt::ota::parse_manifest("[]", "0.1.0", info));
   // A version with no URL cannot be installed, so it is not a usable answer.
-  EXPECT_TRUE(!ota::parse_manifest(R"({"version":"0.2.0"})", "0.1.0", info));
+  EXPECT_TRUE(!molt::ota::parse_manifest(R"({"version":"0.2.0"})", "0.1.0", info));
   // A URL with no version cannot be compared, and installing blind is what
   // is_newer exists to prevent.
-  EXPECT_TRUE(!ota::parse_manifest(R"({"url":"https://h.example/f"})", "0.1.0", info));
+  EXPECT_TRUE(!molt::ota::parse_manifest(R"({"url":"https://h.example/f"})", "0.1.0", info));
   // Plaintext must be refused here rather than at the download, so it is
   // visible at the point where someone is deciding.
-  EXPECT_TRUE(!ota::parse_manifest(
+  EXPECT_TRUE(!molt::ota::parse_manifest(
       R"({"version":"0.2.0","url":"http://h.example/f"})", "0.1.0", info));
   // Wrong types are not the same as missing.
-  EXPECT_TRUE(!ota::parse_manifest(
+  EXPECT_TRUE(!molt::ota::parse_manifest(
       R"({"version":2,"url":"https://h.example/f"})", "0.1.0", info));
 }
 
 HOST_TEST(ota_manifest_notes_are_optional_and_sanitised) {
-  ota::ReleaseInfo none;
-  EXPECT_TRUE(ota::parse_manifest(
+  molt::ota::ReleaseInfo none;
+  EXPECT_TRUE(molt::ota::parse_manifest(
       R"({"version":"0.2.0","url":"https://h.example/f"})", "0.1.0", none));
   EXPECT_TRUE(none.notes.empty());
 
   // Non-ASCII notes are withheld entirely rather than mangled -- the same rule
   // ota_notes.hpp already applies, reused rather than restated.
-  ota::ReleaseInfo unicode;
-  EXPECT_TRUE(ota::parse_manifest(
+  molt::ota::ReleaseInfo unicode;
+  EXPECT_TRUE(molt::ota::parse_manifest(
       R"({"version":"0.2.0","url":"https://h.example/f","notes":"café"})",
       "0.1.0", unicode));
   EXPECT_TRUE(unicode.notes.empty());
 
-  ota::ReleaseInfo long_notes;
+  molt::ota::ReleaseInfo long_notes;
   const std::string body =
       std::string(R"({"version":"0.2.0","url":"https://h.example/f","notes":")") +
       std::string(200, 'a') + R"("})";
-  EXPECT_TRUE(ota::parse_manifest(body.c_str(), "0.1.0", long_notes));
+  EXPECT_TRUE(molt::ota::parse_manifest(body.c_str(), "0.1.0", long_notes));
   // 200 identical characters are a single word with no boundary inside the
   // truncation budget, so the cut falls back to a hard cut at budget length
   // (kMaxNotesChars - 3) rather than at a word boundary -- confirmed by
   // observing sanitize_release_notes() directly rather than assumed from the
   // source: it returns (kMaxNotesChars - 3) 'a's followed by "...", not the
   // empty string a too-loose size check would also have accepted.
-  EXPECT_TRUE(long_notes.notes.size() == ota::kMaxNotesChars);
-  EXPECT_TRUE(long_notes.notes.substr(0, ota::kMaxNotesChars - 3) ==
-              std::string(ota::kMaxNotesChars - 3, 'a'));
-  EXPECT_TRUE(long_notes.notes.substr(ota::kMaxNotesChars - 3) == "...");
+  EXPECT_TRUE(long_notes.notes.size() == molt::ota::kMaxNotesChars);
+  EXPECT_TRUE(long_notes.notes.substr(0, molt::ota::kMaxNotesChars - 3) ==
+              std::string(molt::ota::kMaxNotesChars - 3, 'a'));
+  EXPECT_TRUE(long_notes.notes.substr(molt::ota::kMaxNotesChars - 3) == "...");
 }

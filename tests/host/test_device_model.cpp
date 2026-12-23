@@ -64,7 +64,7 @@ Notes& notes() {
 }
 
 esp_err_t feed(const std::vector<std::uint8_t>& bytes, std::size_t length) {
-  ota::PushUpdate update;
+  molt::ota::PushUpdate update;
   esp_err_t result = update.begin(bytes.size());
   for (std::size_t at = 0; result == ESP_OK && at < length; at += 3000) {
     result = update.write(bytes.data() + at, std::min<std::size_t>(3000, length - at));
@@ -75,7 +75,7 @@ esp_err_t feed(const std::vector<std::uint8_t>& bytes, std::size_t length) {
 
 esp_err_t take(const Step& step) {
   switch (step.what) {
-    case Do::Confirm: return ota::PushUpdate::confirm();
+    case Do::Confirm: return molt::ota::PushUpdate::confirm();
     case Do::Push: return feed(fake::image(step.version, kImageBytes), kImageBytes);
     case Do::Abandon: return feed(fake::image(step.version, kImageBytes), 6000);
     case Do::PushDamaged: {
@@ -83,9 +83,9 @@ esp_err_t take(const Step& step) {
       damaged[5000] ^= 1;
       return feed(damaged, kImageBytes);
     }
-    case Do::BootFactory: return ota::boot_factory();
+    case Do::BootFactory: return molt::ota::boot_factory();
     case Do::GiveUp:  // as the guard in README: only what is on trial
-      if (ota::PushUpdate::status().pending) ota::rollback_and_reboot();
+      if (molt::ota::PushUpdate::status().pending) molt::ota::rollback_and_reboot();
       return ESP_OK;
   }
   return ESP_FAIL;
@@ -93,7 +93,7 @@ esp_err_t take(const Step& step) {
 
 void application(const std::vector<Step>& steps) {
   Notes& note = notes();
-  const ota::PushUpdate::Status status = ota::PushUpdate::status();
+  const molt::ota::PushUpdate::Status status = molt::ota::PushUpdate::status();
   note.pending = status.pending;
   note.went_back = status.last_update.went_back;
   note.rejected = status.last_update.rejected;

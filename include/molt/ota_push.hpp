@@ -11,7 +11,7 @@
 #include "molt/ota_push_decision.hpp"
 #include "molt/ota_session.hpp"
 
-namespace ota {
+namespace molt::ota {
 
 // The feeder for a device that is *pushed* an update by a remote sender (one
 // that delivers the image in order, piece by piece) instead of pulling one itself.
@@ -77,7 +77,7 @@ class PushUpdate {
   // Confirms the running image if (and only if) it is pending, cancelling the
   // bootloader's rollback. Call once the new image has proven itself -- for a
   // pushed update, after it first reached the sender and was accepted.
-  // Harmless in the steady state. Same result as ota::mark_valid(): unless it is
+  // Harmless in the steady state. Same result as molt::ota::mark_valid(): unless it is
   // ESP_OK the next reset undoes the update, so report that, not success.
   [[nodiscard("unless this is ESP_OK the next reset undoes the update")]] static esp_err_t confirm();
 
@@ -95,4 +95,18 @@ class PushUpdate {
   bool failed_ = false;
 };
 
+}  // namespace molt::ota
+
+// Temporary compatibility for the pre-rename short names. Everything Molt
+// declares lives in molt::ota now; the global `ota` below only re-exports it,
+// and every use prints a deprecation prompt naming the new qualifier. Define
+// MOLT_NO_LEGACY_NAMESPACES (in the build, or before the first Molt include)
+// to hide the short names entirely, which is required when the project has
+// its own top-level `ota`. The short names are removed in the release after
+// next; new code uses molt::ota from the start.
+#ifndef MOLT_NO_LEGACY_NAMESPACES
+namespace ota [[deprecated(
+    "Molt moved from the top-level `ota` to `molt::ota`; qualify the name")]] {
+using namespace molt::ota;
 }  // namespace ota
+#endif

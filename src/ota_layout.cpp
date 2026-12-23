@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <limits>
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 constexpr char kTag[] = "ota";
@@ -57,4 +57,4 @@ SlotLayout slot_layout() {
   return layout;
 }
 
-}  // namespace ota
+}  // namespace molt::ota

@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <string>
 
-namespace ota {
+namespace molt::ota {
 
 // What an update source found. Deliberately source-agnostic: an HTTP manifest
 // and a GitHub release both answer with this, so a device swaps one for the
@@ -18,7 +18,7 @@ struct ReleaseInfo {
   std::string firmware_url;
   // True only when `version` parsed and is strictly newer than what is
   // running. Never inferred from the tag merely differing. The two checks below
-  // also answer false for a release this device has rejected (ota::last_update), or
+  // also answer false for a release this device has rejected (molt::ota::last_update), or
   // an unattended device would install it for ever.
   bool update_available = false;
   // ASCII, safe to log or render.
@@ -59,7 +59,7 @@ bool parse_manifest(const char* json, const char* running_version,
 ReleaseInfo check_http_manifest(const char* url);
 
 // Turns `update_available` off when `info` is the release this device rejected
-// (ota::last_update; which names mean the same release: is_release_of_image). Both
+// (molt::ota::last_update; which names mean the same release: is_release_of_image). Both
 // checks here do this; a source of your own should too.
 void withhold_rejected_release(ReleaseInfo& info);
 
@@ -75,4 +75,18 @@ ReleaseInfo check_github_release(const char* owner_repo,
                                  const char* asset_suffix);
 #endif
 
+}  // namespace molt::ota
+
+// Temporary compatibility for the pre-rename short names. Everything Molt
+// declares lives in molt::ota now; the global `ota` below only re-exports it,
+// and every use prints a deprecation prompt naming the new qualifier. Define
+// MOLT_NO_LEGACY_NAMESPACES (in the build, or before the first Molt include)
+// to hide the short names entirely, which is required when the project has
+// its own top-level `ota`. The short names are removed in the release after
+// next; new code uses molt::ota from the start.
+#ifndef MOLT_NO_LEGACY_NAMESPACES
+namespace ota [[deprecated(
+    "Molt moved from the top-level `ota` to `molt::ota`; qualify the name")]] {
+using namespace molt::ota;
 }  // namespace ota
+#endif

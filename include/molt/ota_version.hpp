@@ -2,7 +2,7 @@
 
 #include <string>
 
-namespace ota {
+namespace molt::ota {
 
 // Compares two dotted numeric versions, tolerating a leading "v" and any
 // trailing suffix (so "v1.2.3" and "1.2.3-rc1" both parse). Missing components
@@ -62,4 +62,18 @@ const char* why_not_comparable(const std::string& candidate, const std::string& 
 // all of them, a release that begins with them is the same too.
 bool is_release_of_image(const std::string& release, const std::string& image_version);
 
+}  // namespace molt::ota
+
+// Temporary compatibility for the pre-rename short names. Everything Molt
+// declares lives in molt::ota now; the global `ota` below only re-exports it,
+// and every use prints a deprecation prompt naming the new qualifier. Define
+// MOLT_NO_LEGACY_NAMESPACES (in the build, or before the first Molt include)
+// to hide the short names entirely, which is required when the project has
+// its own top-level `ota`. The short names are removed in the release after
+// next; new code uses molt::ota from the start.
+#ifndef MOLT_NO_LEGACY_NAMESPACES
+namespace ota [[deprecated(
+    "Molt moved from the top-level `ota` to `molt::ota`; qualify the name")]] {
+using namespace molt::ota;
 }  // namespace ota
+#endif

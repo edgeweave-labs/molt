@@ -10,7 +10,7 @@
 #include "boot_records.hpp"
 #include "last_update.hpp"
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 constexpr char kTag[] = "ota";
@@ -146,4 +146,4 @@ std::string running_slot_name() {
   return running != nullptr ? std::string(running->label) : std::string();
 }
 
-}  // namespace ota
+}  // namespace molt::ota

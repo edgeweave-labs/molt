@@ -13,7 +13,7 @@
 #include "boot_records.hpp"
 #include "molt/ota.hpp"
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 constexpr char kTag[] = "ota";
@@ -189,4 +189,4 @@ LastUpdate last_update() {
   return last;
 }
 
-}  // namespace ota
+}  // namespace molt::ota

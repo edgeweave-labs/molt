@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <limits>
 
-namespace ota {
+namespace molt::ota {
 namespace {
 
 // Reads the next dotted component starting at `index`, advancing past it and
@@ -136,4 +136,4 @@ bool is_newer(const std::string& candidate, const std::string& running) {
   return compare_versions(candidate, running) > 0;
 }
 
-}  // namespace ota
+}  // namespace molt::ota

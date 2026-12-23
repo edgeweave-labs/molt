@@ -85,8 +85,8 @@ ReleaseInfo check_github_release(const char* owner_repo,
 // its own top-level `ota`. The short names are removed in the release after
 // next; new code uses molt::ota from the start.
 #ifndef MOLT_NO_LEGACY_NAMESPACES
-namespace ota [[deprecated(
-    "Molt moved from the top-level `ota` to `molt::ota`; qualify the name")]] {
+namespace [[deprecated(
+    "Molt moved from the top-level `ota` to `molt::ota`; qualify the name")]] ota {
 using namespace molt::ota;
 }  // namespace ota
 #endif

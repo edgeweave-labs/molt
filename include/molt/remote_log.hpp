@@ -73,8 +73,8 @@ bool read(bool has_after, uint32_t after, uint32_t epoch, uint32_t max_lines,
 // when the project has its own top-level `remote_log`. The short names are
 // removed in the release after next; new code uses molt::remote_log.
 #ifndef MOLT_NO_LEGACY_NAMESPACES
-namespace remote_log [[deprecated(
-    "Molt moved from the top-level `remote_log` to `molt::remote_log`; qualify the name")]] {
+namespace [[deprecated(
+    "Molt moved from the top-level `remote_log` to `molt::remote_log`; qualify the name")]] remote_log {
 using namespace molt::remote_log;
 }  // namespace remote_log
 #endif

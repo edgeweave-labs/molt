@@ -1,7 +1,11 @@
 name: ci
 
+# One run per branch: pushes to main, and pull requests. A pull request from
+# a branch of this same repository would otherwise run twice (once for the
+# push, once for the pull request).
 on:
   push:
+    branches: [main]
   pull_request:
 
 # Read-only: nothing here publishes, deploys or needs a secret.
@@ -10,6 +14,7 @@ permissions:
 
 jobs:
   host-tests:
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       # actions/checkout v4 (2026-09-03).
@@ -56,6 +61,7 @@ jobs:
             tests/host/run.sh
 
   component-smoke:
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       # actions/checkout v4 (2026-09-03).
@@ -91,6 +97,7 @@ jobs:
   # open. Lightweight on purpose (no ESP-IDF): clean Debian 13 and Ubuntu
   # 24.04 containers, on every push.
   outsider-links:
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:

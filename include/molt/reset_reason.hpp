@@ -21,8 +21,8 @@ const char* name();
 // when the project has its own top-level `reset_reason`. The short names are
 // removed in the release after next; new code uses molt::reset_reason.
 #ifndef MOLT_NO_LEGACY_NAMESPACES
-namespace reset_reason [[deprecated(
-    "Molt moved from the top-level `reset_reason` to `molt::reset_reason`; qualify the name")]] {
+namespace [[deprecated(
+    "Molt moved from the top-level `reset_reason` to `molt::reset_reason`; qualify the name")]] reset_reason {
 using namespace molt::reset_reason;
 }  // namespace reset_reason
 #endif

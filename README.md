@@ -118,7 +118,9 @@ Everything Molt declares lives in `molt::ota`, `molt::remote_log` or
 the new qualifier, and they are removed in the release after next. A project
 that has its own top-level `ota` (or `remote_log`, `reset_reason`) defines
 `MOLT_NO_LEGACY_NAMESPACES` — in the build, or before the first Molt
-include — and the short names are not declared at all.
+include — and the short names are not declared at all. A forward declaration
+of an old name (`namespace ota { struct Progress; }`) no longer matches
+anything: delete it or qualify it (`molt::ota`).
 
 ## Public and internal headers
 
